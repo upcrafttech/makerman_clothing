@@ -407,6 +407,59 @@ export function useCreateOrder() {
   });
 }
 
+/* ── Order quote (server-calculated prices, delivery and tax) ───────────────────── */
+export interface OrderQuoteLineInput {
+  productId: string;
+  quantity: number;
+}
+
+export interface ApiOrderQuoteLine {
+  productId: string;
+  quantity: number;
+  unitPrice: number;
+  lineTotal: number;
+}
+
+export interface ApiOrderQuote {
+  lines: ApiOrderQuoteLine[];
+  itemsSubtotal: number;
+  shippingMethod: "STANDARD" | "EXPRESS";
+  shippingCharge: number;
+  taxAmount: number;
+  totalAmount: number;
+}
+
+/**
+ * Asks the server what the cart will cost: item prices (B2B and flash prices included), delivery from the store's
+ * delivery settings and tax from the store's tax rules. Checkout charges exactly this amount, so the storefront
+ * must show these numbers instead of calculating its own.
+ * Re-runs when the cart, the delivery state or the delivery method changes and keeps showing the previous quote
+ * while the new one loads. Disabled for an empty cart. Fails with the API error when the server rejects a line.
+ */
+export function useOrderQuote(
+  quoteLines: OrderQuoteLineInput[],
+  deliveryState: string,
+  deliveryMethod: "standard" | "express",
+) {
+  const token = authStore.getToken();
+  return useQuery<ApiOrderQuote>({
+    queryKey: ["order-quote", quoteLines, deliveryState, deliveryMethod],
+    queryFn: () =>
+      apiFetch<ApiOrderQuote>("/orders/quote", {
+        method: "POST",
+        token,
+        body: JSON.stringify({
+          items: quoteLines,
+          state: deliveryState || undefined,
+          shippingMethod: deliveryMethod.toUpperCase(),
+        }),
+      }),
+    enabled: quoteLines.length > 0,
+    staleTime: 30_000,
+    placeholderData: (previousQuote) => previousQuote,
+  });
+}
+
 /* ── Payments (Razorpay) ───────────────────── */
 export interface RazorpayOrderResponse {
   razorpayOrderId: string;

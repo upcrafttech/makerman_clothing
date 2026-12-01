@@ -18,7 +18,7 @@ import { toast } from "sonner";
 
 import { MakermanLogo } from "@/components/layout/makerman-logo";
 import { Button } from "@/components/ui/button";
-import { cartTotals, formatINR, formatOrderId } from "@/lib/format";
+import { formatINR, formatOrderId } from "@/lib/format";
 import { useShop } from "@/lib/shop-store";
 import { cn } from "@/lib/utils";
 import { productService } from "@/services";
@@ -32,6 +32,7 @@ import {
   useCreateCustomerAddress,
   usePaymentConfig,
   useDeliveryConfig,
+  useOrderQuote,
 } from "@/hooks/use-api";
 import { StorefrontLocationSelector } from "@/components/common/storefront-location-selector";
 import { authStore } from "@/lib/auth-store";
@@ -115,14 +116,16 @@ export function CheckoutPage() {
 
   const { data: deliveryConfig } = useDeliveryConfig();
   const activeLines = cart.filter((l) => !l.savedForLater);
-  const isFreeStandard = true;
-  const standardShipping = 0;
   const expressCharge = Number(deliveryConfig?.expressCharge ?? 150);
   const expressEnabled = Boolean(deliveryConfig?.expressEnabled);
-
-  const effectiveShipping = shippingMethod === "express" && expressEnabled ? expressCharge : standardShipping;
-  const { tax } = cartTotals(subtotal, 0);
-  const finalTotal = subtotal + effectiveShipping + tax;
+  const effectiveShippingMethod = shippingMethod === "express" && expressEnabled ? "express" : "standard";
+  // Display-only mirror of the server's standard-delivery rule for the option list. The amount actually charged
+  // always comes from the server quote below.
+  const freeShippingThreshold = Number(deliveryConfig?.freeShippingThreshold ?? 0);
+  const standardShipping =
+    freeShippingThreshold > 0 && subtotal >= freeShippingThreshold
+      ? 0
+      : Number(deliveryConfig?.standardCharge ?? 0);
 
   const activeDeliveryEstimate = shippingMethod === "express" && expressEnabled
     ? (deliveryConfig?.expressEstimate || "1–2 business days")
@@ -140,6 +143,24 @@ export function CheckoutPage() {
     pincode: newAddress.pincode?.trim() || "",
     isDefault: false,
   };
+
+  // The server decides what is charged: item prices, delivery and tax all come from this quote, so the customer
+  // is charged exactly the total shown here.
+  const quoteLines = activeLines.flatMap((line) => {
+    const quotedProduct = getRegisteredProduct(line.productId) ?? productService.bySlug(line.productId);
+    return quotedProduct ? [{ productId: quotedProduct.id, quantity: line.quantity }] : [];
+  });
+  const {
+    data: orderQuote,
+    isError: isOrderQuoteError,
+    isPlaceholderData: isOrderQuoteRefreshing,
+    refetch: refetchOrderQuote,
+  } = useOrderQuote(quoteLines, currentAddress.state ?? "", effectiveShippingMethod);
+  const isOrderQuoteReady = orderQuote !== undefined && !isOrderQuoteRefreshing && !isOrderQuoteError;
+  const quoteSubtotal = orderQuote?.itemsSubtotal ?? subtotal;
+  const effectiveShipping = orderQuote?.shippingCharge ?? 0;
+  const tax = orderQuote?.taxAmount ?? 0;
+  const finalTotal = orderQuote?.totalAmount ?? subtotal;
 
   const persistNewAddress = async (): Promise<string | null> => {
     if (!newAddress.fullName?.trim()) {
@@ -282,8 +303,19 @@ export function CheckoutPage() {
   });
   const hasOutOfStockItems = outOfStockItems.length > 0;
 
+  /**
+   * Places the order and starts the Razorpay payment. The total sent is the server quote, which the server
+   * re-calculates and enforces; if it no longer matches (price or delivery rule changed) the order is refused and
+   * the quote is refreshed so the customer sees the new amount before paying.
+   */
   const handlePlaceOrder = async () => {
     setIsPlacing(true);
+
+    if (!isOrderQuoteReady) {
+      toast.error("We are confirming the final price. Please try again in a moment.");
+      setIsPlacing(false);
+      return;
+    }
 
     if (hasOutOfStockItems) {
       toast.error(
@@ -401,6 +433,7 @@ export function CheckoutPage() {
       items: apiItems,
       discountAmount: 0,
       totalAmount: finalTotal,
+      shippingMethod: effectiveShippingMethod.toUpperCase(),
       customerName: currentAddress.fullName.trim(),
       customerEmail: authUser?.email || undefined,
       customerPhone: cleanPhone,
@@ -418,6 +451,7 @@ export function CheckoutPage() {
     const checkoutSignature = JSON.stringify({
       items: apiItems,
       totalAmount: finalTotal,
+      shippingMethod: effectiveShippingMethod,
       customerName: currentAddress.fullName.trim(),
       customerPhone: cleanPhone,
       address: currentAddress.line1.trim(),
@@ -450,6 +484,8 @@ export function CheckoutPage() {
       } catch (err: any) {
         console.error("Backend order creation failed:", err);
         toast.error(err?.message || "Failed to create order on server");
+        // The price may have changed since the quote was taken: show the customer the new amount.
+        void refetchOrderQuote();
         setIsPlacing(false);
         return;
       }
@@ -942,7 +978,7 @@ export function CheckoutPage() {
                   </div>
 
                   <Button
-                    disabled={isPlacing || paymentConfigLoading || hasOutOfStockItems}
+                    disabled={isPlacing || paymentConfigLoading || hasOutOfStockItems || !isOrderQuoteReady}
                     onClick={handlePlaceOrder}
                     className={cn(
                       "w-full h-13 text-xs font-semibold uppercase tracking-[0.14em] rounded-sm shadow-md transition-all",
@@ -955,7 +991,11 @@ export function CheckoutPage() {
                       ? "Securing Garments..."
                       : hasOutOfStockItems
                         ? "Item Out of Stock — Please Update Bag"
-                        : `Pay via ${PAYMENT_METHOD_LABELS[paymentMethod]} — ${formatINR(finalTotal)}`}
+                        : isOrderQuoteError
+                          ? "Unable to confirm price — Please refresh"
+                          : !isOrderQuoteReady
+                            ? "Confirming price..."
+                            : `Pay via ${PAYMENT_METHOD_LABELS[paymentMethod]} — ${formatINR(finalTotal)}`}
                   </Button>
                 </div>
               )}
@@ -1005,7 +1045,7 @@ export function CheckoutPage() {
               <div className="space-y-2.5 text-xs border-t border-border pt-4 text-muted-foreground">
                 <div className="flex justify-between">
                   <span>Bag Subtotal</span>
-                  <span className="font-semibold text-foreground">{formatINR(subtotal)}</span>
+                  <span className="font-semibold text-foreground">{formatINR(quoteSubtotal)}</span>
                 </div>
                 <div className="flex justify-between">
                   <span>
@@ -1016,7 +1056,7 @@ export function CheckoutPage() {
                   </span>
                 </div>
                 <div className="flex justify-between">
-                  <span>Estimated GST (5% Inclusive)</span>
+                  <span>GST</span>
                   <span className="font-semibold text-foreground">{formatINR(tax)}</span>
                 </div>
                 <div className="flex justify-between pt-3 border-t border-border text-sm font-semibold text-foreground">

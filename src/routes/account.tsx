@@ -603,6 +603,12 @@ export function AccountPage() {
                   {isSubmitting ? "Signing In..." : "Sign In"}
                 </Button>
 
+                <GoogleAuthButton
+                  mode="login"
+                  onCredential={handleGoogleAuthLogin}
+                  disabled={isSubmitting}
+                />
+
                 <p className="text-[11px] text-center text-muted-foreground pt-2">
                   Don't have an account?{" "}
                   <button
@@ -613,12 +619,6 @@ export function AccountPage() {
                     Create Account
                   </button>
                 </p>
-
-                <GoogleAuthButton
-                  mode="login"
-                  onCredential={handleGoogleAuthLogin}
-                  disabled={isSubmitting}
-                />
               </form>
             )}
 
@@ -689,6 +689,12 @@ export function AccountPage() {
                   {isSubmitting ? "Sending OTP..." : "Register & Get OTP"}
                 </Button>
 
+                <GoogleAuthButton
+                  mode="signup"
+                  onCredential={handleGoogleAuthSignup}
+                  disabled={isSubmitting}
+                />
+
                 <p className="text-[11px] text-center text-muted-foreground pt-2">
                   Already have an account?{" "}
                   <button
@@ -699,12 +705,6 @@ export function AccountPage() {
                     Sign In
                   </button>
                 </p>
-
-                <GoogleAuthButton
-                  mode="signup"
-                  onCredential={handleGoogleAuthSignup}
-                  disabled={isSubmitting}
-                />
               </form>
             )}
 
