@@ -11,6 +11,7 @@ import { useEffect, type ReactNode } from "react";
 
 import appCss from "../styles.css?url";
 import { ShopProvider } from "@/lib/shop-store";
+import { useVisitorTracking } from "@/lib/use-visitor-tracking";
 import { Header } from "@/components/layout/header";
 import { Footer } from "@/components/layout/footer";
 import { CartDrawer } from "@/components/layout/cart-drawer";
@@ -140,6 +141,7 @@ function RootShell({ children }: { children: ReactNode }) {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
+  useVisitorTracking();
 
   return (
     <QueryClientProvider client={queryClient}>

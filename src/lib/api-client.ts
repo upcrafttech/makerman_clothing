@@ -6,6 +6,8 @@ const BASE_URL =
     : isBrowser
       ? "/api"
       : "https://dashboard.upcraft.tech/api";
+/** Base URL of the backend API, shared with the visitor tracker so both talk to the same host. */
+export const API_BASE_URL = BASE_URL;
 export const BUSINESS_ID =
   import.meta.env.VITE_BUSINESS_ID ||
   "1a6176f2-7f3b-41f3-92ab-514885680a2a";
