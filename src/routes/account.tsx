@@ -37,6 +37,7 @@ import { optimizeImageUrl, PRODUCT_IMAGE_WIDTH } from "@/lib/cloudinary";
 import { StorefrontLocationSelector } from "@/components/common/storefront-location-selector";
 import { GoogleAuthButton } from "@/components/common/google-auth-button";
 import { parseGoogleJwt } from "@/lib/google-auth";
+import { ApiError } from "@/lib/api-client";
 import {
   useLogin,
   useRegister,
@@ -55,6 +56,9 @@ import {
   useDeliveryConfig,
 } from "@/hooks/use-api";
 import type { Address, Order } from "@/types";
+
+/** Status the Google login endpoint returns when no account exists yet for the Google email. */
+const HTTP_STATUS_NOT_FOUND = 404;
 
 export const Route = createFileRoute("/account")({
   head: () => ({
@@ -310,47 +314,41 @@ export function AccountPage() {
     }
   };
 
-  const handleGoogleAuthLogin = async (credential: string) => {
+  /**
+   * Handles a Google credential from either the Sign In or the Create Account Google button.
+   * Always tries to sign in first, so an existing account is signed in directly.
+   * Only when the backend answers 404 (no account for this Google email) does it open the
+   * "complete your profile" form. Any other failure (e.g. 403 email linked to another Google
+   * account or a staff account, 409 Google sign-in disabled, invalid token) shows the backend's
+   * message instead of wrongly asking an existing customer to register again.
+   */
+  const handleGoogleCredential = async (credential: string) => {
     setIsSubmitting(true);
     try {
-      const res = await googleLoginMutation.mutateAsync({ credential });
-      authStore.set(res);
-      signIn(res.email, res.name);
-      toast.success("Welcome back", { description: res.name });
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "";
-      const parsed = parseGoogleJwt(credential);
-      if (parsed?.email) {
+      const googleAuthResponse = await googleLoginMutation.mutateAsync({ credential });
+      authStore.set(googleAuthResponse);
+      signIn(googleAuthResponse.email, googleAuthResponse.name);
+      toast.success("Welcome back", { description: googleAuthResponse.name });
+    } catch (googleLoginError: unknown) {
+      const isAccountMissing =
+        googleLoginError instanceof ApiError && googleLoginError.httpStatus === HTTP_STATUS_NOT_FOUND;
+      const googleTokenPayload = isAccountMissing ? parseGoogleJwt(credential) : null;
+      if (googleTokenPayload?.email) {
         setGoogleCredential(credential);
-        setAuthEmail(parsed.email);
-        setAuthName(parsed.name || "");
+        setAuthEmail(googleTokenPayload.email);
+        setAuthName(googleTokenPayload.name || "");
         setAuthPassword("");
         setAuthMode("google-profile");
         toast.info("Complete your profile", {
           description: "Please enter your mobile phone and password to finish registration.",
         });
       } else {
-        toast.error("Google sign-in failed", { description: msg || "Please try again" });
+        const googleLoginErrorMessage = googleLoginError instanceof Error ? googleLoginError.message : "";
+        toast.error("Google sign-in failed", { description: googleLoginErrorMessage || "Please try again" });
       }
     } finally {
       setIsSubmitting(false);
     }
-  };
-
-  const handleGoogleAuthSignup = async (credential: string) => {
-    const parsed = parseGoogleJwt(credential);
-    if (!parsed?.email) {
-      toast.error("Failed to read Google account information");
-      return;
-    }
-    setGoogleCredential(credential);
-    setAuthEmail(parsed.email);
-    setAuthName(parsed.name || "");
-    setAuthPassword("");
-    setAuthMode("google-profile");
-    toast.success("Google account verified", {
-      description: "Please enter your mobile phone and password to complete registration.",
-    });
   };
 
   const handleGoogleCompleteProfile = async (e: React.FormEvent) => {
@@ -605,7 +603,7 @@ export function AccountPage() {
 
                 <GoogleAuthButton
                   mode="login"
-                  onCredential={handleGoogleAuthLogin}
+                  onCredential={handleGoogleCredential}
                   disabled={isSubmitting}
                 />
 
@@ -691,7 +689,7 @@ export function AccountPage() {
 
                 <GoogleAuthButton
                   mode="signup"
-                  onCredential={handleGoogleAuthSignup}
+                  onCredential={handleGoogleCredential}
                   disabled={isSubmitting}
                 />
 

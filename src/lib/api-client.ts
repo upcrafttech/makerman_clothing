@@ -12,6 +12,25 @@ export const BUSINESS_ID =
   import.meta.env.VITE_BUSINESS_ID ||
   "1a6176f2-7f3b-41f3-92ab-514885680a2a";
 
+/**
+ * Error thrown by apiFetch for a non-2xx response.
+ * Extends Error (so existing `err instanceof Error` handlers keep working) and adds the HTTP status,
+ * so callers can react to a specific outcome, e.g. 404 "no account" versus 403 "account blocked".
+ */
+export class ApiError extends Error {
+  readonly httpStatus: number;
+
+  constructor(message: string, httpStatus: number) {
+    super(message);
+    this.name = "ApiError";
+    this.httpStatus = httpStatus;
+  }
+}
+
+/**
+ * Calls the backend API with the store's business id (and the bearer token when given).
+ * Returns the parsed JSON (or text) body. Throws ApiError carrying the HTTP status on a non-2xx response.
+ */
 export async function apiFetch<T>(
   path: string,
   options: RequestInit & { token?: string | null } = {},
@@ -53,7 +72,7 @@ export async function apiFetch<T>(
         ? (data as { message: string }).message
         : null) ||
       (typeof data === "string" && data.length > 0 ? data : `HTTP ${res.status}`);
-    throw new Error(errorMsg);
+    throw new ApiError(errorMsg, res.status);
   }
 
   return data as T;
