@@ -37,6 +37,7 @@ import {
 import { StorefrontLocationSelector } from "@/components/common/storefront-location-selector";
 import { authStore } from "@/lib/auth-store";
 import { getRegisteredProduct } from "@/lib/adapters";
+import { getCartLineImage } from "@/lib/product-images";
 import { getVariantStock, getStockByVariantId } from "@/lib/product-stock";
 import { buildRazorpayMethodRestriction, openRazorpayCheckout } from "@/lib/razorpay";
 import type { Address, Order } from "@/types";
@@ -65,7 +66,7 @@ export const Route = createFileRoute("/checkout")({
 });
 
 export function CheckoutPage() {
-  const { cart, subtotal, addresses, placeOrder, clearCart, saveAddress } = useShop();
+  const { activeCartLines, subtotal, addresses, placeOrder, clearCart, saveAddress } = useShop();
   const { data: apiAddresses } = useCustomerAddresses();
   const createAddressMutation = useCreateCustomerAddress();
 
@@ -115,7 +116,7 @@ export function CheckoutPage() {
   }, []);
 
   const { data: deliveryConfig } = useDeliveryConfig();
-  const activeLines = cart.filter((l) => !l.savedForLater);
+  const activeLines = activeCartLines;
   const expressCharge = Number(deliveryConfig?.expressCharge ?? 150);
   const expressEnabled = Boolean(deliveryConfig?.expressEnabled);
   const effectiveShippingMethod = shippingMethod === "express" && expressEnabled ? "express" : "standard";
@@ -297,6 +298,7 @@ export function CheckoutPage() {
   const { data: _catalog } = useProducts();
   const [isPlacing, setIsPlacing] = useState(false);
 
+  const hasUnavailableVariants = activeLines.some((line) => Boolean(line.variantUnavailable));
   const outOfStockItems = activeLines.filter((line) => {
     const p = getRegisteredProduct(line.productId) ?? productService.bySlug(line.productId);
     return p && getStockByVariantId(p, line.variantId) < line.quantity;
@@ -313,6 +315,14 @@ export function CheckoutPage() {
 
     if (!isOrderQuoteReady) {
       toast.error("We are confirming the final price. Please try again in a moment.");
+      setIsPlacing(false);
+      return;
+    }
+
+    if (hasUnavailableVariants) {
+      toast.error(
+        "Some items in your bag are no longer available in the selected size. Please choose a size again.",
+      );
       setIsPlacing(false);
       return;
     }
@@ -978,24 +988,32 @@ export function CheckoutPage() {
                   </div>
 
                   <Button
-                    disabled={isPlacing || paymentConfigLoading || hasOutOfStockItems || !isOrderQuoteReady}
+                    disabled={
+                      isPlacing ||
+                      paymentConfigLoading ||
+                      hasOutOfStockItems ||
+                      hasUnavailableVariants ||
+                      !isOrderQuoteReady
+                    }
                     onClick={handlePlaceOrder}
                     className={cn(
                       "w-full h-13 text-xs font-semibold uppercase tracking-[0.14em] rounded-sm shadow-md transition-all",
-                      hasOutOfStockItems
+                      hasOutOfStockItems || hasUnavailableVariants
                         ? "bg-rose-700 text-white cursor-not-allowed hover:bg-rose-700"
                         : "bg-ink text-ink-foreground hover:bg-ink/90",
                     )}
                   >
                     {isPlacing
                       ? "Securing Garments..."
-                      : hasOutOfStockItems
-                        ? "Item Out of Stock — Please Update Bag"
-                        : isOrderQuoteError
-                          ? "Unable to confirm price — Please refresh"
-                          : !isOrderQuoteReady
-                            ? "Confirming price..."
-                            : `Pay via ${PAYMENT_METHOD_LABELS[paymentMethod]} — ${formatINR(finalTotal)}`}
+                      : hasUnavailableVariants
+                        ? "Choose Size — Please Update Bag"
+                        : hasOutOfStockItems
+                          ? "Item Out of Stock — Please Update Bag"
+                          : isOrderQuoteError
+                            ? "Unable to confirm price — Please refresh"
+                            : !isOrderQuoteReady
+                              ? "Confirming price..."
+                              : `Pay via ${PAYMENT_METHOD_LABELS[paymentMethod]} — ${formatINR(finalTotal)}`}
                   </Button>
                 </div>
               )}
@@ -1015,24 +1033,35 @@ export function CheckoutPage() {
                     getRegisteredProduct(line.productId) ?? productService.bySlug(line.productId);
                   if (!product) return null;
                   const variant = product.variants?.find((vr) => vr.id === line.variantId);
-                  const displaySize = variant?.sizeLabel ?? "—";
-                  const displayColor = variant?.colorName ?? "—";
+                  const displaySize = variant?.sizeLabel ?? line.sizeLabel ?? "—";
+                  const displayColor = variant?.colorName ?? line.colorName ?? "—";
                   const available = getStockByVariantId(product, line.variantId);
-                  const isInsufficient = available < line.quantity;
+                  const isInsufficient = !line.variantUnavailable && available < line.quantity;
 
                   return (
                     <div key={line.id} className="py-2.5 flex items-center justify-between text-xs">
                       <div className="flex items-center gap-2.5 min-w-0">
-                        <img src={product.images[0]} alt="" className="h-10 w-8 object-cover rounded-xs bg-secondary shrink-0" />
+                        <img src={getCartLineImage(product, variant?.colorName ?? line.colorName)} alt="" className="h-10 w-8 object-cover rounded-xs bg-secondary shrink-0" />
                         <div className="truncate">
                           <p className="font-medium text-foreground truncate">{product.name}</p>
-                          <p className="text-[11px] text-muted-foreground">
-                            {displaySize} · {displayColor} · Qty {line.quantity}
-                          </p>
-                          {isInsufficient && (
+                          {line.variantUnavailable ? (
                             <p className="text-[10px] text-rose-600 font-semibold mt-0.5">
-                              Out of stock ({available} in stock)
+                              <Link to="/product/$id" params={{ id: product.id }} className="underline underline-offset-2">
+                                Choose size
+                              </Link>
+                              {" · "}Please choose a size again
                             </p>
+                          ) : (
+                            <>
+                              <p className="text-[11px] text-muted-foreground">
+                                {displaySize} · {displayColor} · Qty {line.quantity}
+                              </p>
+                              {isInsufficient && (
+                                <p className="text-[10px] text-rose-600 font-semibold mt-0.5">
+                                  Out of stock ({available} in stock)
+                                </p>
+                              )}
+                            </>
                           )}
                         </div>
                       </div>

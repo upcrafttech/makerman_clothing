@@ -139,6 +139,14 @@ export function urlMatchesColor(url: string, colorName: string, colorHex?: strin
 }
 
 /**
+ * True for an image that belongs to no single colour: tagged "General" (size chart, care label, flat lay)
+ * or carrying no colour tag at all.
+ */
+function isGeneralImage(img: ProductImageItem): boolean {
+  return (!img.colorName && !img.colorCode) || img.colorName?.trim().toLowerCase() === "general";
+}
+
+/**
  * Returns strictly the images corresponding to the selected color.
  * If user selects Black -> returns ONLY Black images.
  * If user selects Grey -> returns ONLY Grey images.
@@ -160,9 +168,6 @@ export function getImagesForColor(product: Product, selectedColor?: string | nul
   );
   const activeName = activeColor?.name || selectedColor;
   const activeHex = activeColor?.hex;
-
-  const isGeneralImage = (img: ProductImageItem) =>
-    (!img.colorName && !img.colorCode) || img.colorName?.trim().toLowerCase() === "general";
 
   // General images (tagged as 'general' or having no color tag)
   const generalUrls = productImages.filter(isGeneralImage).map((img) => img.url);
@@ -212,4 +217,25 @@ export function getImagesForColor(product: Product, selectedColor?: string | nul
   }
 
   return Array.from(new Set(allImages.filter(Boolean)));
+}
+
+/**
+ * Picks the thumbnail for one bag / checkout line: the first photo of the colour the customer chose.
+ * General images (size chart, care label) are skipped whenever the product has any other image, so a
+ * size guide never shows as the item thumbnail, whatever the image order or generalImagePosition.
+ * Falls back to the first product image when every image is general or the colour is unknown.
+ */
+export function getCartLineImage(product: Product, selectedColor?: string | null): string {
+  const generalImageUrls = new Set(
+    (product.productImages ?? []).filter(isGeneralImage).map((img) => img.url),
+  );
+  const findFirstColourPhoto = (imageUrls: string[]) =>
+    imageUrls.find((imageUrl) => Boolean(imageUrl) && !generalImageUrls.has(imageUrl));
+
+  return (
+    findFirstColourPhoto(getImagesForColor(product, selectedColor)) ??
+    findFirstColourPhoto(product.images ?? []) ??
+    product.images?.[0] ??
+    ""
+  );
 }

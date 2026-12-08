@@ -77,6 +77,9 @@ export type CartLine = {
   variantId: string;
   quantity: number;
   savedForLater?: boolean | undefined;
+  variantUnavailable?: boolean | undefined;
+  sizeLabel?: string | null | undefined;
+  colorName?: string | null | undefined;
 };
 
 export type Address = {

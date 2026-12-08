@@ -9,11 +9,13 @@ import { cn } from "@/lib/utils";
 import { productService } from "@/services";
 import { useProducts } from "@/hooks/use-api";
 import { getRegisteredProduct } from "@/lib/adapters";
+import { getCartLineImage } from "@/lib/product-images";
 
 export function CartDrawer() {
   const { data: _catalog } = useProducts();
   const {
     cart,
+    activeCartLines,
     cartCount,
     subtotal,
     cartOpen,
@@ -34,8 +36,9 @@ export function CartDrawer() {
     };
   }, [cartOpen]);
 
-  const activeLines = cart.filter((l) => !l.savedForLater);
+  const activeLines = activeCartLines;
   const savedLines = cart.filter((l) => l.savedForLater);
+  const hasUnavailableVariants = activeLines.some((line) => Boolean(line.variantUnavailable));
 
   const amountNeeded = Math.max(FREE_SHIPPING_THRESHOLD - subtotal, 0);
   const progressPercent = Math.min((subtotal / FREE_SHIPPING_THRESHOLD) * 100, 100);
@@ -107,8 +110,8 @@ export function CartDrawer() {
                 const product = getRegisteredProduct(line.productId) ?? productService.bySlug(line.productId);
                 if (!product) return null;
                 const variant = product.variants?.find((vr) => vr.id === line.variantId);
-                const displaySize = variant?.sizeLabel ?? "—";
-                const displayColor = variant?.colorName ?? "—";
+                const displaySize = variant?.sizeLabel ?? line.sizeLabel ?? "—";
+                const displayColor = variant?.colorName ?? line.colorName ?? "—";
                 return (
                   <div key={line.id} className="flex gap-4 py-4 first:pt-0 last:pb-0">
                     <Link
@@ -118,7 +121,7 @@ export function CartDrawer() {
                       className="block h-24 w-18 shrink-0 overflow-hidden bg-secondary"
                     >
                       <img
-                        src={product.images[0]}
+                        src={getCartLineImage(product, variant?.colorName ?? line.colorName)}
                         alt={product.name}
                         className="h-full w-full object-cover"
                       />
@@ -139,9 +142,23 @@ export function CartDrawer() {
                             {formatINR(product.price * line.quantity)}
                           </span>
                         </div>
-                        <p className="mt-0.5 text-xs text-muted-foreground">
-                          {displayColor} / {displaySize}
-                        </p>
+                        {line.variantUnavailable ? (
+                          <p className="mt-0.5 text-xs font-medium text-rose-600">
+                            <Link
+                              to="/product/$id"
+                              params={{ id: product.id }}
+                              onClick={() => setCartOpen(false)}
+                              className="underline underline-offset-2 hover:text-rose-700"
+                            >
+                              Choose size
+                            </Link>
+                            {" · "}Please choose a size again
+                          </p>
+                        ) : (
+                          <p className="mt-0.5 text-xs text-muted-foreground">
+                            {displayColor} / {displaySize}
+                          </p>
+                        )}
                       </div>
 
                       <div className="flex items-center justify-between pt-2">
@@ -207,7 +224,7 @@ export function CartDrawer() {
                     <div key={line.id} className="flex items-center justify-between py-2.5 text-xs">
                       <div className="flex items-center gap-2.5 min-w-0">
                         <img
-                          src={product.images[0]}
+                          src={getCartLineImage(product, variant?.colorName)}
                           alt=""
                           className="h-10 w-8 shrink-0 object-cover bg-secondary"
                         />
@@ -256,16 +273,25 @@ export function CartDrawer() {
             </div>
 
             <div className="grid gap-2">
-              <Button
-                asChild
-                className="w-full h-12 text-xs uppercase tracking-[0.1em]"
-                onClick={() => setCartOpen(false)}
-              >
-                <Link to="/checkout" className="flex items-center justify-center gap-2">
-                  Proceed to Checkout
-                  <ArrowRight className="h-4 w-4" />
-                </Link>
-              </Button>
+              {hasUnavailableVariants ? (
+                <Button
+                  disabled
+                  className="w-full h-12 text-xs uppercase tracking-[0.1em] bg-rose-700 text-white cursor-not-allowed"
+                >
+                  Choose Size to Checkout
+                </Button>
+              ) : (
+                <Button
+                  asChild
+                  className="w-full h-12 text-xs uppercase tracking-[0.1em]"
+                  onClick={() => setCartOpen(false)}
+                >
+                  <Link to="/checkout" className="flex items-center justify-center gap-2">
+                    Proceed to Checkout
+                    <ArrowRight className="h-4 w-4" />
+                  </Link>
+                </Button>
+              )}
               <Button
                 asChild
                 variant="outline"

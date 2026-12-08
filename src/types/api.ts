@@ -63,6 +63,10 @@ export interface ApiCartItem {
   productId: string;
   productName: string;
   productImage: string | null;
+  variantUuid?: string | null;
+  sizeLabel?: string | null;
+  colorName?: string | null;
+  variantUnavailable?: boolean;
   quantity: number;
   price: number;
   subtotal: number;

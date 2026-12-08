@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 import { productService } from "@/services";
 import { useProducts } from "@/hooks/use-api";
 import { getRegisteredProduct } from "@/lib/adapters";
+import { getCartLineImage } from "@/lib/product-images";
 import { getVariantStock, getStockByVariantId } from "@/lib/product-stock";
 
 export const Route = createFileRoute("/cart")({
@@ -27,6 +28,7 @@ export function CartPage() {
   const { data: _catalog } = useProducts();
   const {
     cart,
+    activeCartLines,
     subtotal,
     updateQuantity,
     removeLine,
@@ -37,13 +39,15 @@ export function CartPage() {
   const [discountAmount, setDiscountAmount] = useState(0);
   const [appliedCode, setAppliedCode] = useState("");
 
-  const activeLines = cart.filter((l) => !l.savedForLater);
+  const activeLines = activeCartLines;
   const savedLines = cart.filter((l) => l.savedForLater);
 
+  const hasUnavailableVariants = activeLines.some((line) => Boolean(line.variantUnavailable));
   const hasOutOfStockItems = activeLines.some((line) => {
     const p = getRegisteredProduct(line.productId) ?? productService.bySlug(line.productId);
     return p && getStockByVariantId(p, line.variantId) < line.quantity;
   });
+  const isCheckoutBlocked = hasOutOfStockItems || hasUnavailableVariants;
 
   const { shipping, tax, total } = cartTotals(subtotal, discountAmount);
   const amountNeeded = Math.max(FREE_SHIPPING_THRESHOLD - (subtotal - discountAmount), 0);
@@ -129,8 +133,8 @@ export function CartPage() {
                   const product = getRegisteredProduct(line.productId) ?? productService.bySlug(line.productId);
                   if (!product) return null;
                   const variant = product.variants?.find((vr) => vr.id === line.variantId);
-                  const displaySize = variant?.sizeLabel ?? "—";
-                  const displayColor = variant?.colorName ?? "—";
+                  const displaySize = variant?.sizeLabel ?? line.sizeLabel ?? "—";
+                  const displayColor = variant?.colorName ?? line.colorName ?? "—";
 
                   return (
                     <div key={line.id} className="py-6 flex gap-4 sm:gap-6">
@@ -140,7 +144,7 @@ export function CartPage() {
                         className="h-28 w-20 sm:h-36 sm:w-28 shrink-0 overflow-hidden bg-secondary rounded-xs"
                       >
                         <img
-                          src={product.images[0]}
+                          src={getCartLineImage(product, variant?.colorName ?? line.colorName)}
                           alt={product.name}
                           className="h-full w-full object-cover"
                         />
@@ -158,20 +162,35 @@ export function CartPage() {
                                   {product.name}
                                 </Link>
                               </h3>
-                              <p className="text-xs text-muted-foreground mt-1">
-                                Size: <span className="font-medium text-foreground">{displaySize}</span> · Color: <span className="font-medium text-foreground">{displayColor}</span>
-                              </p>
-                              {(() => {
-                                const stock = getStockByVariantId(product, line.variantId);
-                                if (stock < line.quantity) {
-                                  return (
-                                    <p className="text-xs text-rose-600 font-semibold mt-1">
-                                      Out of stock ({stock} in stock)
-                                    </p>
-                                  );
-                                }
-                                return null;
-                              })()}
+                              {line.variantUnavailable ? (
+                                <p className="text-xs text-rose-600 font-semibold mt-1">
+                                  {displayColor} / {displaySize} is unavailable —{" "}
+                                  <Link
+                                    to="/product/$id"
+                                    params={{ id: product.id }}
+                                    className="underline underline-offset-2 hover:text-rose-700"
+                                  >
+                                    Choose size
+                                  </Link>
+                                </p>
+                              ) : (
+                                <>
+                                  <p className="text-xs text-muted-foreground mt-1">
+                                    Size: <span className="font-medium text-foreground">{displaySize}</span> · Color: <span className="font-medium text-foreground">{displayColor}</span>
+                                  </p>
+                                  {(() => {
+                                    const stock = getStockByVariantId(product, line.variantId);
+                                    if (stock < line.quantity) {
+                                      return (
+                                        <p className="text-xs text-rose-600 font-semibold mt-1">
+                                          Out of stock ({stock} in stock)
+                                        </p>
+                                      );
+                                    }
+                                    return null;
+                                  })()}
+                                </>
+                              )}
                             </div>
 
                             <p className="font-display text-base font-semibold text-foreground text-right shrink-0">
@@ -241,7 +260,7 @@ export function CartPage() {
                       return (
                         <div key={line.id} className="py-3 flex items-center justify-between gap-4">
                           <div className="flex items-center gap-3">
-                            <img src={product.images[0]} alt="" className="h-12 w-10 object-cover bg-secondary rounded-xs" />
+                            <img src={getCartLineImage(product, variant?.colorName)} alt="" className="h-12 w-10 object-cover bg-secondary rounded-xs" />
                             <div>
                               <p className="text-xs font-semibold">{product.name}</p>
                               <p className="text-[11px] text-muted-foreground">
@@ -332,12 +351,14 @@ export function CartPage() {
                   </div>
                 </div>
 
-                {hasOutOfStockItems ? (
+                {isCheckoutBlocked ? (
                   <Button
                     disabled
                     className="w-full h-13 text-xs font-semibold uppercase tracking-[0.14em] bg-rose-700 text-white cursor-not-allowed rounded-sm shadow-md"
                   >
-                    Item Out of Stock — Please Update Bag
+                    {hasUnavailableVariants
+                      ? "Choose Size — Please Update Bag"
+                      : "Item Out of Stock — Please Update Bag"}
                   </Button>
                 ) : (
                   <Button
@@ -368,12 +389,12 @@ export function CartPage() {
             <p className="text-[0.6875rem] text-muted-foreground uppercase tracking-wider">Total Amount</p>
             <p className="font-display text-lg font-semibold text-foreground">{formatINR(total)}</p>
           </div>
-          {hasOutOfStockItems ? (
+          {isCheckoutBlocked ? (
             <Button
               disabled
               className="flex-1 h-12 text-xs font-semibold uppercase tracking-wider bg-rose-700 text-white rounded-sm cursor-not-allowed"
             >
-              Item Out of Stock
+              {hasUnavailableVariants ? "Choose Size" : "Item Out of Stock"}
             </Button>
           ) : (
             <Button

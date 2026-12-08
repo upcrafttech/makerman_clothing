@@ -16,7 +16,9 @@ import { productService } from "@/services";
 import { authStore } from "@/lib/auth-store";
 import { apiFetch, BUSINESS_ID } from "@/lib/api-client";
 import { getRegisteredProduct, adaptCustomerAddress } from "@/lib/adapters";
+import { findMatchingApiCartItem, mapApiCartItemsToCartLines } from "@/lib/cart-sync";
 import { getVariantStock, getVariantById, getStockByVariantId } from "@/lib/product-stock";
+import { useProducts } from "@/hooks/use-api";
 import type { Address, CartLine, Order, Product } from "@/types";
 import type { ApiCart, ApiWishlist, ApiCustomerAddress, ApiStoreProfile } from "@/types/api";
 
@@ -81,6 +83,8 @@ const initial: PersistShape = {
 type ShopContextValue = {
   hydrated: boolean;
   cart: CartLine[];
+  /** Bag lines (not saved for later) whose product is known, i.e. the lines the bag and checkout can show. */
+  activeCartLines: CartLine[];
   cartCount: number;
   subtotal: number;
   wishlist: string[];
@@ -128,6 +132,9 @@ export function ShopProvider({ children }: { children: ReactNode }) {
   const [cartOpen, setCartOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [quickView, setQuickView] = useState<string | null>(null);
+  // Shares the catalog query (same key, no extra request) used by the bag and checkout, so the bag count
+  // re-computes when the catalog loads.
+  const { data: productCatalog } = useProducts();
 
   const [storeInfo, setStoreInfo] = useState<StoreInfo>(() => {
     try {
@@ -215,25 +222,11 @@ export function ShopProvider({ children }: { children: ReactNode }) {
     try {
       const apiCart = await apiFetch<ApiCart>("/cart", { token });
       if (apiCart && Array.isArray(apiCart.items)) {
-        const cartLines: CartLine[] = apiCart.items.map((item) => {
-          const product =
-            getRegisteredProduct(item.productId) ?? productService.bySlug(item.productId);
-          const productId = product?.id ?? item.productId;
-          // Best-effort: pick first variant with matching quantity, or first variant
-          const variant =
-            product?.variants?.find((v) => v.quantity > 0) ?? product?.variants?.[0];
-          const variantId = variant?.id ?? "";
-          const lineId = `${productId}|${variantId}`;
-
-          apiCartMap.current.set(lineId, item.id);
-
-          return {
-            id: lineId,
-            productId,
-            variantId,
-            quantity: item.quantity,
-          };
-        });
+        const { cartLines, itemIdByLineId } = mapApiCartItemsToCartLines(
+          apiCart.items,
+          (productId) => getRegisteredProduct(productId) ?? productService.bySlug(productId),
+        );
+        apiCartMap.current = itemIdByLineId;
 
         patch((prev) => ({
           ...prev,
@@ -420,7 +413,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
       })
         .then((res) => {
           if (res?.items) {
-            const added = res.items.find((i) => i.productId === product.id);
+            const added = findMatchingApiCartItem(res.items, product.id, variantId);
             if (added) {
               apiCartMap.current.set(lineId, added.id);
             }
@@ -750,16 +743,27 @@ export function ShopProvider({ children }: { children: ReactNode }) {
   }, [patch]);
 
   const value = useMemo<ShopContextValue>(() => {
-    const active = state.cart.filter((l) => !l.savedForLater);
-    const subtotal = active.reduce((sum, line) => {
-      const product = getRegisteredProduct(line.productId);
+    // Count, price and list only the lines the bag can show. A line whose product is not in the catalog
+    // (removed or deactivated product, or catalog not loaded yet) is not shown, so it must not be counted either.
+    const findCartLineProduct = (productIdOrSlug: string): Product | undefined =>
+      productCatalog?.content.find(
+        (catalogProduct) => catalogProduct.id === productIdOrSlug || catalogProduct.slug === productIdOrSlug,
+      ) ??
+      getRegisteredProduct(productIdOrSlug) ??
+      productService.bySlug(productIdOrSlug);
+    const activeCartLines = state.cart.filter(
+      (cartLine) => !cartLine.savedForLater && Boolean(findCartLineProduct(cartLine.productId)),
+    );
+    const subtotal = activeCartLines.reduce((sum, line) => {
+      const product = findCartLineProduct(line.productId);
       return sum + (product ? product.price * line.quantity : 0);
     }, 0);
 
     return {
       hydrated,
       cart: state.cart,
-      cartCount: active.reduce((n, l) => n + l.quantity, 0),
+      activeCartLines,
+      cartCount: activeCartLines.reduce((itemCount, cartLine) => itemCount + cartLine.quantity, 0),
       subtotal,
       wishlist: state.wishlist,
       favorites: state.wishlist,
@@ -800,6 +804,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
     };
   }, [
     state,
+    productCatalog,
     hydrated,
     cartOpen,
     searchOpen,
