@@ -13,7 +13,6 @@ import {
   Plus,
   RotateCcw,
   Ruler,
-  Share2,
   ShieldCheck,
   ShoppingBag,
   Star,
@@ -25,6 +24,7 @@ import { toast } from "sonner";
 
 import { ProductCard } from "@/components/product/product-card";
 import { ProductImageLightbox } from "@/components/product/product-image-lightbox";
+import { ProductShareMenu } from "@/components/product/product-share-menu";
 import { Button } from "@/components/ui/button";
 import { formatINR } from "@/lib/format";
 import { useShop } from "@/lib/shop-store";
@@ -113,7 +113,9 @@ export const Route = createFileRoute("/product/$id")({
 });
 
 export function ProductDetailPage() {
-  const { product } = Route.useLoaderData();
+  const { product, siteOrigin } = Route.useLoaderData();
+  /** Canonical public link to this product, the same URL the preview tags describe. */
+  const shareUrl = `${siteOrigin}/product/${product.id}`;
   const { addToCart, toggleWishlist, isWishlisted, markViewed, storeInfo, setCartOpen } = useShop();
   const navigate = useNavigate();
 
@@ -240,21 +242,6 @@ export function ProductDetailPage() {
     navigate({ to: "/checkout" });
   };
 
-  /** Shares the current product page via native share or clipboard fallback. */
-  const handleShare = () => {
-    if (navigator.share) {
-      navigator
-        .share({
-          title: `${product.name} — Makerman`,
-          url: window.location.href,
-        })
-        .catch(() => {});
-    } else {
-      navigator.clipboard.writeText(window.location.href);
-      toast.success("Link copied to clipboard");
-    }
-  };
-
   return (
     <div className="min-h-screen bg-background pb-28 lg:pb-16">
       <div className="container-page py-4 sm:py-8">
@@ -339,17 +326,12 @@ export function ProductDetailPage() {
                 >
                   <Maximize2 className="h-4 w-4" />
                 </button>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleShare();
-                  }}
-                  aria-label="Share garment"
-                  className="grid h-10 w-10 place-items-center bg-background/85 backdrop-blur-xs text-foreground/80 hover:text-foreground rounded-full transition-colors shadow-xs cursor-pointer"
-                >
-                  <Share2 className="h-4 w-4" />
-                </button>
+                <ProductShareMenu
+                  productName={product.name}
+                  productPrice={product.price}
+                  shareUrl={shareUrl}
+                  appearance="overlay-icon"
+                />
               </div>
 
               {/* Image Counter */}
@@ -438,9 +420,17 @@ export function ProductDetailPage() {
           {/* Right Column: Product Information & Purchase Controls */}
           <div className="lg:col-span-5 lg:sticky lg:top-24 space-y-6">
             <div>
-              <p className="eyebrow text-amber-600 font-semibold tracking-widest">
-                {product.categoryLabel}
-              </p>
+              <div className="flex items-center justify-between gap-3">
+                <p className="eyebrow text-amber-600 font-semibold tracking-widest">
+                  {product.categoryLabel}
+                </p>
+                <ProductShareMenu
+                  productName={product.name}
+                  productPrice={product.price}
+                  shareUrl={shareUrl}
+                  appearance="labeled"
+                />
+              </div>
               <h1 className="font-display text-3xl sm:text-4xl mt-1.5 font-normal tracking-tight text-foreground leading-tight">
                 {product.name}
               </h1>
