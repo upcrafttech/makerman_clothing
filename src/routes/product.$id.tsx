@@ -35,6 +35,8 @@ import { adaptProduct, registerProducts, getRegisteredProduct, getAllRegisteredP
 import { getImagesForColor } from "@/lib/product-images";
 import { getVariantStock, isSizeAvailable, getFirstAvailableSize } from "@/lib/product-stock";
 import { apiFetch } from "@/lib/api-client";
+import { buildProductShareHead } from "@/lib/seo";
+import { resolveSiteOrigin } from "@/lib/site-origin";
 import { useProductReviews } from "@/hooks/use-api";
 import type { ApiProduct, ApiPagedProducts } from "@/types/api";
 
@@ -90,21 +92,22 @@ export const Route = createFileRoute("/product/$id")({
     if (!product) {
       throw notFound();
     }
-    return { product };
+    const siteOrigin = await resolveSiteOrigin();
+    return { product, siteOrigin };
   },
   notFoundComponent: ProductNotFoundView,
   head: ({ loaderData }) => {
     const p = loaderData?.product;
-    return {
-      meta: [
-        { title: p ? `${p.name} — MAKERMAN | Feeling Happiness` : "Product Details — MAKERMAN" },
-        {
-          name: "description",
-          content: p?.shortDescription ?? "Makerman garment details, materials and fit.",
-        },
-        { property: "og:title", content: p ? `${p.name} — MAKERMAN` : "Makerman Garment" },
-      ],
-    };
+    if (!p) {
+      return {
+        meta: [
+          { title: "Product Details — MAKERMAN" },
+          { name: "description", content: "Makerman garment details, materials and fit." },
+          { property: "og:title", content: "Makerman Garment" },
+        ],
+      };
+    }
+    return buildProductShareHead(p, loaderData.siteOrigin);
   },
   component: ProductDetailPage,
 });

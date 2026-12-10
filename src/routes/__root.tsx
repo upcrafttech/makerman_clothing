@@ -11,6 +11,8 @@ import { useEffect, type ReactNode } from "react";
 
 import appCss from "../styles.css?url";
 import { ShopProvider } from "@/lib/shop-store";
+import { buildDefaultShareMeta } from "@/lib/seo";
+import { resolveSiteOrigin } from "@/lib/site-origin";
 import { useVisitorTracking } from "@/lib/use-visitor-tracking";
 import { Header } from "@/components/layout/header";
 import { Footer } from "@/components/layout/footer";
@@ -78,8 +80,10 @@ function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
 }
 
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
-  head: () => ({
+  loader: async () => ({ siteOrigin: await resolveSiteOrigin() }),
+  head: ({ loaderData }) => ({
     meta: [
+      ...(loaderData ? buildDefaultShareMeta(loaderData.siteOrigin) : []),
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1, maximum-scale=5" },
       { title: "MAKERMAN — Feeling Happiness" },
