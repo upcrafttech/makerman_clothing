@@ -161,42 +161,21 @@ export function StorePage() {
 
   return (
     <div className="min-h-screen bg-background pb-20">
-      {/* Editorial Store Header */}
-      <section className="border-b border-border/70 bg-[#FAF8F5] py-10 md:py-14">
-        <div className="container-page">
-          <div className="max-w-2xl">
-            <p className="eyebrow text-amber-600 font-semibold tracking-widest">
-              Makerman Collection
-            </p>
-            <h1 className="mt-2 font-display text-3xl sm:text-4xl lg:text-5xl font-normal tracking-tight text-foreground">
-              {activeCollection === "new-arrivals"
-                ? "New Arrivals"
-                : activeCategory
-                  ? (categories.find((c) => c.slug === activeCategory || c.label.toLowerCase() === activeCategory.toLowerCase())?.label ?? "Curated Store")
-                  : "The Complete Store"}
-            </h1>
-            <p className="mt-3 text-xs sm:text-sm text-muted-foreground leading-relaxed">
-              Quiet proportions, honest materials, and durable construction designed for everyday ease.
-            </p>
-          </div>
-        </div>
-      </section>
-
       {/* Main Content Area */}
-      <div className="container-page pt-8">
+      <div className="container-page pt-4 lg:pt-8">
         {/* Mobile Filter & Sort Control Strip */}
-        <div className="flex items-center justify-between pb-6 lg:hidden border-b border-border/60 mb-6">
+        <div className="flex items-center justify-between pb-3.5 lg:hidden border-b border-border/60 mb-5">
           <Button
             type="button"
             variant="outline"
             size="sm"
             onClick={() => setFilterDrawerOpen(true)}
-            className="h-11 px-4 text-xs font-medium uppercase tracking-wider border-border flex items-center gap-2"
+            className="h-8 px-2.5 rounded-sm text-[11px] font-medium uppercase tracking-wider border-border flex items-center gap-1.5 [&_svg]:size-3.5"
           >
-            <SlidersHorizontal className="h-4 w-4" />
+            <SlidersHorizontal className="h-3.5 w-3.5" />
             <span>Filters</span>
             {activeFilterCount > 0 && (
-              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-ink text-[0.625rem] text-ink-foreground font-semibold">
+              <span className="flex h-4 w-4 items-center justify-center rounded-full bg-ink text-[10px] text-ink-foreground font-semibold">
                 {activeFilterCount}
               </span>
             )}
@@ -207,7 +186,7 @@ export function StorePage() {
             <select
               value={activeSort}
               onChange={(e) => updateParam("sort", e.target.value as SortKey)}
-              className="h-11 appearance-none rounded-sm border border-border bg-background px-3 pr-8 text-xs font-medium uppercase tracking-wider text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+              className="h-8 appearance-none rounded-sm border border-border bg-background px-2.5 pr-7 text-[11px] font-medium uppercase tracking-wider text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
               aria-label="Sort products"
             >
               <option value="featured">Featured</option>
@@ -215,7 +194,7 @@ export function StorePage() {
               <option value="price-asc">Price: Low to High</option>
               <option value="price-desc">Price: High to Low</option>
             </select>
-            <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+            <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3 w-3 -translate-y-1/2 text-muted-foreground" />
           </div>
         </div>
 

@@ -108,11 +108,6 @@ export function ProductCard({
             {product.name}
           </Link>
         </h3>
-        {!compact ? (
-          <p className="line-clamp-2 text-xs leading-relaxed text-muted-foreground">
-            {product.shortDescription}
-          </p>
-        ) : null}
         <div className="mt-auto flex flex-wrap items-center gap-x-3 gap-y-1.5 pt-1.5">
           <Price price={product.price} compareAtPrice={product.compareAtPrice} />
           <Rating value={product.rating} size="sm" className="hidden sm:flex" />

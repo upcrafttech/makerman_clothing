@@ -1,4 +1,11 @@
-import { createFileRoute, isRedirect, Link, notFound, redirect, useNavigate } from "@tanstack/react-router";
+import {
+  createFileRoute,
+  isRedirect,
+  Link,
+  notFound,
+  redirect,
+  useNavigate,
+} from "@tanstack/react-router";
 import {
   AlertCircle,
   ArrowRight,
@@ -8,6 +15,7 @@ import {
   Feather,
   Heart,
   Maximize2,
+  MessageCircle,
   Minus,
   Package,
   Plus,
@@ -28,10 +36,15 @@ import { ProductShareMenu } from "@/components/product/product-share-menu";
 import { Button } from "@/components/ui/button";
 import { formatINR } from "@/lib/format";
 import { useShop } from "@/lib/shop-store";
-import { getWhatsAppHref, formatPhoneDisplay } from "@/lib/contact";
+import { getWhatsAppProductOrderHref } from "@/lib/contact";
 import { cn } from "@/lib/utils";
 import { productService, reviewService } from "@/services";
-import { adaptProduct, registerProducts, getRegisteredProduct, getAllRegisteredProducts } from "@/lib/adapters";
+import {
+  adaptProduct,
+  registerProducts,
+  getRegisteredProduct,
+  getAllRegisteredProducts,
+} from "@/lib/adapters";
 import { getImagesForColor } from "@/lib/product-images";
 import { getVariantStock, isSizeAvailable, getFirstAvailableSize } from "@/lib/product-stock";
 import { apiFetch } from "@/lib/api-client";
@@ -211,8 +224,7 @@ export function ProductDetailPage() {
       toast.error("This product is currently out of stock");
       return;
     }
-    const sizeToUse =
-      selectedSize || getFirstAvailableSize(product, selectedColor) || "";
+    const sizeToUse = selectedSize || getFirstAvailableSize(product, selectedColor) || "";
     if (!sizeToUse) {
       if (selectedSize) {
         toast.error(`Size ${selectedSize} is currently out of stock`);
@@ -234,12 +246,53 @@ export function ProductDetailPage() {
       setSelectedSize(sizeToUse);
     }
     const variantToUse =
-      product.variants?.find(
-        (v) => v.sizeLabel === sizeToUse && v.colorName === selectedColor,
-      ) ?? selectedVariant;
+      product.variants?.find((v) => v.sizeLabel === sizeToUse && v.colorName === selectedColor) ??
+      selectedVariant;
     addToCart(product.id, variantToUse?.id ?? "", quantity);
     setCartOpen(false);
     navigate({ to: "/checkout" });
+  };
+
+  /** Validates variant availability and opens WhatsApp with prefilled product and customer order template. */
+  const handleOrderOnWhatsApp = () => {
+    if (isProductOutOfStock) {
+      toast.error("This product is currently out of stock");
+      return;
+    }
+    const resolvedSize =
+      product.sizes.length > 0
+        ? selectedSize || getFirstAvailableSize(product, selectedColor) || ""
+        : "";
+    if (product.sizes.length > 0 && !resolvedSize) {
+      toast.error("Please select a size first");
+      return;
+    }
+    const availableStock = getVariantStock(product, resolvedSize, selectedColor);
+    if (product.sizes.length > 0 && availableStock <= 0) {
+      toast.error(`Size ${resolvedSize} is currently out of stock`);
+      return;
+    }
+    if (availableStock > 0 && quantity > availableStock) {
+      toast.error(`Only ${availableStock} item(s) available in stock`);
+      return;
+    }
+    if (product.sizes.length > 0 && !selectedSize) {
+      setSelectedSize(resolvedSize);
+    }
+    const whatsAppHref = getWhatsAppProductOrderHref(storeInfo.whatsapp || storeInfo.phone, {
+      productName: product.name,
+      productUrl: shareUrl,
+      size: resolvedSize || null,
+      color: selectedColor || null,
+      quantity,
+      unitPrice: product.price,
+      storeName: storeInfo.name,
+    });
+    if (!whatsAppHref || whatsAppHref === "#") {
+      toast.error("WhatsApp ordering is currently unavailable");
+      return;
+    }
+    window.open(whatsAppHref, "_blank", "noopener,noreferrer");
   };
 
   return (
@@ -248,7 +301,7 @@ export function ProductDetailPage() {
         {/* Breadcrumbs */}
         <nav
           aria-label="Breadcrumb"
-          className="flex items-center gap-2 text-xs text-muted-foreground mb-6"
+          className="hidden lg:flex items-center gap-2 text-xs text-muted-foreground mb-6"
         >
           <Link to="/" className="hover:text-foreground">
             Home
@@ -468,10 +521,6 @@ export function ProductDetailPage() {
                   <span className="font-medium text-foreground">({product.reviewCount})</span>
                 </a>
               </div>
-
-              <p className="mt-4 text-xs sm:text-sm text-muted-foreground leading-relaxed whitespace-pre-line">
-                {product.description || product.shortDescription}
-              </p>
             </div>
 
             {/* Color Selector */}
@@ -537,11 +586,7 @@ export function ProductDetailPage() {
                       key={s}
                       type="button"
                       onClick={() => setSelectedSize(s)}
-                      title={
-                        !available
-                          ? `${s} — Out of stock`
-                          : `${s} (${sizeStock} in stock)`
-                      }
+                      title={!available ? `${s} — Out of stock` : `${s} (${sizeStock} in stock)`}
                       className={cn(
                         "min-w-[50px] px-3.5 h-11 border text-xs font-semibold uppercase tracking-wider rounded-sm transition-all flex items-center justify-center relative overflow-hidden cursor-pointer",
                         selectedSize === s
@@ -553,7 +598,12 @@ export function ProductDetailPage() {
                             : "border-border bg-[#EAE6DF] text-foreground/60 hover:border-foreground/40",
                       )}
                     >
-                      <span className={cn("text-center leading-tight", !available && "line-through decoration-foreground/40")}>
+                      <span
+                        className={cn(
+                          "text-center leading-tight",
+                          !available && "line-through decoration-foreground/40",
+                        )}
+                      >
                         {s}
                       </span>
                     </button>
@@ -655,7 +705,36 @@ export function ProductDetailPage() {
               >
                 Buy Now
               </Button>
+
+              <Button
+                type="button"
+                variant="outline"
+                onClick={handleOrderOnWhatsApp}
+                className="w-full h-12 text-xs font-semibold uppercase tracking-[0.14em] rounded-sm transition-all border-emerald-700/75 bg-emerald-50/60 text-emerald-900 hover:bg-emerald-700 hover:text-white hover:border-emerald-700 cursor-pointer"
+              >
+                <MessageCircle className="h-4 w-4" />
+                Order on WhatsApp
+              </Button>
             </div>
+
+            {/* Product Details */}
+            <section
+              aria-labelledby="product-details-heading"
+              className="border-t border-border/80 pt-5 space-y-2.5"
+            >
+              <h2
+                id="product-details-heading"
+                className="text-xs font-semibold uppercase tracking-wider text-foreground"
+              >
+                Product Details
+              </h2>
+              <p className="font-display text-base font-medium text-foreground">{product.name}</p>
+              {(product.description || product.shortDescription) && (
+                <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed whitespace-pre-line">
+                  {product.description || product.shortDescription}
+                </p>
+              )}
+            </section>
 
             {/* Assurance Box & Guarantees */}
             <div className="p-4 bg-[#FAF8F5] border border-border/80 rounded-sm space-y-3.5 text-xs">
@@ -703,9 +782,9 @@ export function ProductDetailPage() {
                           : "Premium Quality Cotton Fabric"}
                       </p>
                       <p>
-                        <strong className="text-foreground">Care Guidelines:</strong>{" "}
-                        Machine wash cold or gentle hand wash. Wash with similar colours. Do not
-                        bleach. Dry in shade. Iron at medium temperature.
+                        <strong className="text-foreground">Care Guidelines:</strong> Machine wash
+                        cold or gentle hand wash. Wash with similar colours. Do not bleach. Dry in
+                        shade. Iron at medium temperature.
                       </p>
                       <ul className="list-disc list-inside space-y-1 pt-1">
                         <li>Soft and breathable cotton fabric</li>
@@ -721,12 +800,10 @@ export function ProductDetailPage() {
                   content: (
                     <div className="space-y-2 text-xs text-muted-foreground leading-relaxed">
                       <p>
-                        Orders are processed and dispatched within 24–48 hours. Standard delivery takes
-                        approximately 5–7 business days, depending on your delivery location.
+                        Orders are processed and dispatched within 24–48 hours. Standard delivery
+                        takes approximately 5–7 business days, depending on your delivery location.
                       </p>
-                      <p>
-                        Enjoy free shipping on every order, with no minimum purchase.
-                      </p>
+                      <p>Enjoy free shipping on every order, with no minimum purchase.</p>
                     </div>
                   ),
                 },
@@ -886,6 +963,17 @@ export function ProductDetailPage() {
         <Button
           type="button"
           variant="outline"
+          onClick={handleOrderOnWhatsApp}
+          className="h-12 w-12 p-0 grid place-items-center shrink-0 border-emerald-700/75 bg-emerald-50/60 text-emerald-800 hover:bg-emerald-700 hover:text-white rounded-sm cursor-pointer"
+          aria-label="Order on WhatsApp"
+          title="Order on WhatsApp"
+        >
+          <MessageCircle className="h-5 w-5" />
+        </Button>
+
+        <Button
+          type="button"
+          variant="outline"
           onClick={() => toggleWishlist(product.slug)}
           className="h-12 w-12 p-0 grid place-items-center shrink-0 border-border rounded-sm"
           aria-label={wished ? "Remove from favorites" : "Add to favorites"}
@@ -915,14 +1003,13 @@ function ProductNotFoundView() {
       <div className="w-16 h-16 rounded-full bg-secondary/80 flex items-center justify-center mb-6">
         <Package className="w-8 h-8 text-muted-foreground" strokeWidth={1.5} />
       </div>
-      <p className="eyebrow text-amber-600 font-semibold tracking-widest mb-2">
-        Catalogue Notice
-      </p>
+      <p className="eyebrow text-amber-600 font-semibold tracking-widest mb-2">Catalogue Notice</p>
       <h1 className="font-display text-3xl sm:text-4xl font-normal text-foreground mb-3">
         Garment Not Found
       </h1>
       <p className="text-sm text-muted-foreground max-w-md mb-8 leading-relaxed">
-        The piece you are looking for is no longer available or the link may have been updated. Explore our full seasonal collection.
+        The piece you are looking for is no longer available or the link may have been updated.
+        Explore our full seasonal collection.
       </p>
       <div className="flex flex-col sm:flex-row gap-3">
         <Link

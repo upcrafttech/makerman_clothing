@@ -205,10 +205,6 @@ export function QuickViewModal() {
                 </div>
               </div>
 
-              <p className="text-xs text-muted-foreground leading-relaxed whitespace-pre-line">
-                {product.description || product.shortDescription}
-              </p>
-
               {/* Color selector */}
               <div>
                 <div className="flex justify-between text-xs mb-2">
