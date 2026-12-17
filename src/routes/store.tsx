@@ -451,6 +451,7 @@ export function StorePage() {
                     product={product}
                     priority={idx < 4}
                     showCategory={false}
+                    showColors={false}
                     showColorCount={false}
                   />
                 ))}

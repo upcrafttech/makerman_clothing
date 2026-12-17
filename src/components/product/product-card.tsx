@@ -15,6 +15,7 @@ export function ProductCard({
   className,
   compact = false,
   showCategory = true,
+  showColors = true,
   showColorCount = true,
 }: {
   product: Product;
@@ -22,6 +23,7 @@ export function ProductCard({
   className?: string | undefined;
   compact?: boolean | undefined;
   showCategory?: boolean | undefined;
+  showColors?: boolean | undefined;
   showColorCount?: boolean | undefined;
 }) {
   const { toggleWishlist, isWishlisted, setQuickView } = useShop();
@@ -116,33 +118,35 @@ export function ProductCard({
           <Price price={product.price} compareAtPrice={product.compareAtPrice} />
           <Rating value={product.rating} size="sm" className="hidden sm:flex" />
         </div>
-        <div className="flex items-center gap-1.5 pt-0.5">
-          {product.colors.map((c) => (
-            <button
-              key={c.name}
-              type="button"
-              title={c.name}
-              onClick={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                setActiveColor(c.name);
-              }}
-              className={cn(
-                "h-2.5 w-2.5 rounded-full border transition-all cursor-pointer p-0",
-                activeColor === c.name
-                  ? "ring-1.5 ring-foreground scale-125 border-transparent"
-                  : "border-border hover:scale-110",
-              )}
-              style={{ backgroundColor: c.hex }}
-              aria-label={`Select color ${c.name}`}
-            />
-          ))}
-          {showColorCount ? (
-            <span className="ml-1 text-[0.6875rem] text-subtle">
-              {product.colors.length} colours
-            </span>
-          ) : null}
-        </div>
+        {showColors && product.colors.length > 0 ? (
+          <div className="flex items-center gap-1.5 pt-0.5">
+            {product.colors.map((c) => (
+              <button
+                key={c.name}
+                type="button"
+                title={c.name}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setActiveColor(c.name);
+                }}
+                className={cn(
+                  "h-2.5 w-2.5 rounded-full border transition-all cursor-pointer p-0",
+                  activeColor === c.name
+                    ? "ring-1.5 ring-foreground scale-125 border-transparent"
+                    : "border-border hover:scale-110",
+                )}
+                style={{ backgroundColor: c.hex }}
+                aria-label={`Select color ${c.name}`}
+              />
+            ))}
+            {showColorCount ? (
+              <span className="ml-1 text-[0.6875rem] text-subtle">
+                {product.colors.length} colours
+              </span>
+            ) : null}
+          </div>
+        ) : null}
       </div>
     </article>
   );

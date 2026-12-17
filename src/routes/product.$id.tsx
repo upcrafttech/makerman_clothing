@@ -24,6 +24,7 @@ import { toast } from "sonner";
 import { ProductCard } from "@/components/product/product-card";
 import { ProductImageLightbox } from "@/components/product/product-image-lightbox";
 import { ProductShareMenu } from "@/components/product/product-share-menu";
+import { Rating } from "@/components/ui-kit/primitives";
 import { Button } from "@/components/ui/button";
 import { formatINR } from "@/lib/format";
 import { useShop } from "@/lib/shop-store";
@@ -457,16 +458,23 @@ export function ProductDetailPage() {
                 {product.name}
               </h1>
 
-              {/* Price */}
-              <div className="flex items-baseline gap-2 mt-2">
-                <span className="font-display text-2xl sm:text-3xl font-medium text-foreground">
-                  {formatINR(product.price)}
-                </span>
-                {product.compareAtPrice && (
-                  <span className="text-sm text-muted-foreground line-through">
-                    {formatINR(product.compareAtPrice)}
+              {/* Price and Rating */}
+              <div className="flex flex-wrap items-center justify-between gap-3 mt-2">
+                <div className="flex items-baseline gap-2">
+                  <span className="font-display text-2xl sm:text-3xl font-medium text-foreground">
+                    {formatINR(product.price)}
                   </span>
-                )}
+                  {product.compareAtPrice && (
+                    <span className="text-sm text-muted-foreground line-through">
+                      {formatINR(product.compareAtPrice)}
+                    </span>
+                  )}
+                </div>
+                <Rating
+                  value={product.rating}
+                  {...(product.reviewCount > 0 ? { count: product.reviewCount } : {})}
+                  size="md"
+                />
               </div>
             </div>
 
