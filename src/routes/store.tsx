@@ -244,44 +244,6 @@ export function StorePage() {
               </div>
             </div>
 
-            {/* Gender Filter */}
-            <div className="border-t border-border/60 pt-5 space-y-3">
-              <div className="flex items-center justify-between">
-                <p className="text-[0.6875rem] font-semibold uppercase tracking-wider text-muted-foreground">
-                  Audience / Gender
-                </p>
-                {activeGender !== "all" && (
-                  <button
-                    type="button"
-                    onClick={() => updateParam("gender", undefined)}
-                    className="text-[0.625rem] text-muted-foreground hover:text-foreground"
-                  >
-                    Clear
-                  </button>
-                )}
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {[
-                  { label: "All", value: "all" },
-                  { label: "Men", value: "men" },
-                ].map((g) => (
-                  <button
-                    key={g.value}
-                    type="button"
-                    onClick={() => updateParam("gender", activeGender === g.value ? undefined : g.value)}
-                    className={cn(
-                      "h-8 px-3 text-xs font-medium rounded-xs border transition-colors",
-                      activeGender === g.value
-                        ? "border-foreground bg-foreground text-background font-semibold"
-                        : "border-border/80 bg-surface text-foreground/80 hover:border-foreground/40",
-                    )}
-                  >
-                    {g.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
             {/* Highlights / Collections */}
             <div className="border-t border-border/60 pt-5 space-y-3">
               <div className="flex items-center justify-between">
@@ -488,6 +450,8 @@ export function StorePage() {
                     key={product.slug}
                     product={product}
                     priority={idx < 4}
+                    showCategory={false}
+                    showColorCount={false}
                   />
                 ))}
               </div>
@@ -549,33 +513,6 @@ export function StorePage() {
                     )}
                   >
                     {cat.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Gender in Drawer */}
-            <div className="border-t border-border pt-4">
-              <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-3">
-                Audience / Gender
-              </p>
-              <div className="flex flex-wrap gap-2">
-                {[
-                  { label: "All", value: "all" },
-                  { label: "Men", value: "men" },
-                ].map((g) => (
-                  <button
-                    key={g.value}
-                    type="button"
-                    onClick={() => updateParam("gender", activeGender === g.value ? undefined : g.value)}
-                    className={cn(
-                      "h-9 px-3 text-xs rounded-sm border transition-colors",
-                      activeGender === g.value
-                        ? "bg-foreground text-background font-semibold border-foreground"
-                        : "bg-surface border-border text-foreground/80",
-                    )}
-                  >
-                    {g.label}
                   </button>
                 ))}
               </div>

@@ -7,27 +7,18 @@ import {
   useNavigate,
 } from "@tanstack/react-router";
 import {
-  AlertCircle,
-  ArrowRight,
   Check,
-  ChevronDown,
-  Clock,
-  Feather,
+  ChevronLeft,
+  ChevronRight,
   Heart,
   Maximize2,
   MessageCircle,
   Minus,
   Package,
   Plus,
-  RotateCcw,
-  Ruler,
-  ShieldCheck,
   ShoppingBag,
-  Star,
-  Truck,
-  X,
 } from "lucide-react";
-import { useEffect, useState, useMemo } from "react";
+import { useCallback, useEffect, useState, useMemo } from "react";
 import { toast } from "sonner";
 
 import { ProductCard } from "@/components/product/product-card";
@@ -37,20 +28,19 @@ import { Button } from "@/components/ui/button";
 import { formatINR } from "@/lib/format";
 import { useShop } from "@/lib/shop-store";
 import { getWhatsAppProductOrderHref } from "@/lib/contact";
+import { useHorizontalSwipe } from "@/hooks/use-horizontal-swipe";
 import { cn } from "@/lib/utils";
-import { productService, reviewService } from "@/services";
+import { productService } from "@/services";
 import {
   adaptProduct,
   registerProducts,
   getRegisteredProduct,
-  getAllRegisteredProducts,
 } from "@/lib/adapters";
 import { getImagesForColor } from "@/lib/product-images";
 import { getVariantStock, isSizeAvailable, getFirstAvailableSize } from "@/lib/product-stock";
 import { apiFetch } from "@/lib/api-client";
 import { buildProductShareHead } from "@/lib/seo";
 import { resolveSiteOrigin } from "@/lib/site-origin";
-import { useProductReviews } from "@/hooks/use-api";
 import type { ApiProduct, ApiPagedProducts } from "@/types/api";
 
 export const Route = createFileRoute("/product/$id")({
@@ -138,13 +128,28 @@ export function ProductDetailPage() {
   );
   const [quantity, setQuantity] = useState(1);
   const [activeImageIndex, setActiveImageIndex] = useState(0);
-  const [openAccordion, setOpenAccordion] = useState<string | null>("materials");
   const [isLightboxOpen, setIsLightboxOpen] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState(0);
 
   const displayImages = useMemo(() => {
     return getImagesForColor(product, selectedColor);
   }, [product, selectedColor]);
+
+  const handlePrevImage = useCallback(() => {
+    if (displayImages.length <= 1) return;
+    setActiveImageIndex((prev) => (prev > 0 ? prev - 1 : displayImages.length - 1));
+  }, [displayImages.length]);
+
+  const handleNextImage = useCallback(() => {
+    if (displayImages.length <= 1) return;
+    setActiveImageIndex((prev) => (prev < displayImages.length - 1 ? prev + 1 : 0));
+  }, [displayImages.length]);
+
+  const { swipeHandlers, consumeDidSwipe } = useHorizontalSwipe({
+    enabled: displayImages.length > 1,
+    onSwipeLeft: handleNextImage,
+    onSwipeRight: handlePrevImage,
+  });
 
   /** Resolve the currently selected variant by size+color match. */
   const selectedVariant = useMemo(
@@ -177,23 +182,6 @@ export function ProductDetailPage() {
   }, [product.slug, markViewed]);
 
   const wished = isWishlisted(product.slug);
-  const { data: apiReviews } = useProductReviews(product.id);
-  const liveReviews = apiReviews?.content;
-  const productReviews = (liveReviews ?? []).map((r) => ({
-    id: r.id,
-    productSlug: product.slug,
-    name: r.customerName || "Customer",
-    city: "Verified Buyer",
-    rating: r.rating,
-    title: r.title || "Refined craftsmanship",
-    body: r.body || "",
-    date: new Date(r.createdAt || Date.now()).toLocaleDateString("en-IN", {
-      month: "short",
-      day: "numeric",
-      year: "numeric",
-    }),
-    verified: true,
-  }));
   const relatedProducts = productService.related(product, 4);
 
   /** Adds the currently selected size+color variant to cart using variant UUID. */
@@ -296,60 +284,74 @@ export function ProductDetailPage() {
   };
 
   return (
-    <div className="min-h-screen bg-background pb-28 lg:pb-16">
-      <div className="container-page py-4 sm:py-8">
-        {/* Breadcrumbs */}
-        <nav
-          aria-label="Breadcrumb"
-          className="hidden lg:flex items-center gap-2 text-xs text-muted-foreground mb-6"
-        >
-          <Link to="/" className="hover:text-foreground">
-            Home
-          </Link>
-          <span>/</span>
-          <Link to="/store" className="hover:text-foreground">
-            Store
-          </Link>
-          <span>/</span>
-          <Link
-            to="/store"
-            search={{ category: product.category }}
-            className="hover:text-foreground"
-          >
-            {product.categoryLabel}
-          </Link>
-          <span>/</span>
-          <span className="text-foreground truncate font-medium">{product.name}</span>
-        </nav>
-
+    <div className="min-h-screen bg-background pb-24 lg:pb-12">
+      <div className="container-page py-3 sm:py-5">
         {/* Main PDP Grid */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-14 items-start">
-          {/* Left Column: Image Gallery (Mobile swipe / Large cards) */}
-          <div className="lg:col-span-7 space-y-4">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-10 items-start">
+          {/* Left Column: Image Gallery */}
+          <div className="lg:col-span-6 space-y-3">
             {/* Main Stage Image */}
             <div
+              {...swipeHandlers}
               onClick={() => {
+                if (consumeDidSwipe()) return;
                 setLightboxIndex(activeImageIndex);
                 setIsLightboxOpen(true);
               }}
               role="button"
               tabIndex={0}
               onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
+                if (e.key === "ArrowLeft") {
+                  e.preventDefault();
+                  handlePrevImage();
+                } else if (e.key === "ArrowRight") {
+                  e.preventDefault();
+                  handleNextImage();
+                } else if (e.key === "Enter" || e.key === " ") {
                   e.preventDefault();
                   setLightboxIndex(activeImageIndex);
                   setIsLightboxOpen(true);
                 }
               }}
               aria-label={`Open full screen view of ${product.name}`}
-              className="group relative aspect-[3/4] sm:aspect-[4/5] w-full overflow-hidden bg-secondary rounded-sm cursor-zoom-in select-none"
+              className="group relative aspect-[3/4] sm:aspect-[4/5] lg:aspect-auto lg:h-[clamp(420px,calc(100vh-14rem),680px)] w-full overflow-hidden bg-secondary rounded-sm cursor-zoom-in select-none touch-pan-y"
             >
               <img
                 src={displayImages[activeImageIndex] ?? displayImages[0]}
                 alt={`${product.name} - View ${activeImageIndex + 1}`}
-                className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.02]"
+                className="h-full w-full object-contain transition-transform duration-500 group-hover:scale-[1.02]"
                 loading="eager"
+                draggable={false}
               />
+
+              {displayImages.length > 1 && (
+                <>
+                  <button
+                    type="button"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handlePrevImage();
+                    }}
+                    aria-label="Previous image"
+                    className="absolute left-3 top-1/2 -translate-y-1/2 z-10 grid h-9 w-9 place-items-center rounded-full bg-background/85 backdrop-blur-xs text-foreground shadow-xs transition-all hover:bg-background active:scale-95 cursor-pointer"
+                  >
+                    <ChevronLeft className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleNextImage();
+                    }}
+                    aria-label="Next image"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 z-10 grid h-9 w-9 place-items-center rounded-full bg-background/85 backdrop-blur-xs text-foreground shadow-xs transition-all hover:bg-background active:scale-95 cursor-pointer"
+                  >
+                    <ChevronRight className="h-4 w-4" />
+                  </button>
+                </>
+              )}
 
               {/* Hover Overlay Prompt */}
               <div className="absolute inset-0 bg-black/15 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center pointer-events-none">
@@ -395,7 +397,7 @@ export function ProductDetailPage() {
 
             {/* Thumbnail Strip (Generous touch targets) */}
             {displayImages.length > 1 && (
-              <div className="flex gap-3 overflow-x-auto pb-2 no-scrollbar">
+              <div className="flex gap-2.5 overflow-x-auto no-scrollbar">
                 {displayImages.map((img, idx) => (
                   <button
                     key={`${img}-${idx}`}
@@ -435,43 +437,10 @@ export function ProductDetailPage() {
                 ))}
               </div>
             )}
-
-            {/* Editorial Highlights Box */}
-            <div className="hidden lg:grid grid-cols-3 gap-4 pt-6 border-t border-border/80">
-              <div className="flex items-start gap-3">
-                <Feather className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" strokeWidth={1.5} />
-                <div>
-                  <p className="text-xs font-semibold uppercase tracking-wider text-foreground">
-                    Natural Fibers
-                  </p>
-                  <p className="text-[11px] text-muted-foreground mt-0.5">{product.material}</p>
-                </div>
-              </div>
-              <div className="flex items-start gap-3">
-                <Ruler className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" strokeWidth={1.5} />
-                <div>
-                  <p className="text-xs font-semibold uppercase tracking-wider text-foreground">
-                    Fit Profile
-                  </p>
-                  <p className="text-[11px] text-muted-foreground mt-0.5">
-                    {product.fit} fit block
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-start gap-3">
-                <ShieldCheck className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" strokeWidth={1.5} />
-                <div>
-                  <p className="text-xs font-semibold uppercase tracking-wider text-foreground">
-                    Reinforced
-                  </p>
-                  <p className="text-[11px] text-muted-foreground mt-0.5">Double-turned seams</p>
-                </div>
-              </div>
-            </div>
           </div>
 
           {/* Right Column: Product Information & Purchase Controls */}
-          <div className="lg:col-span-5 lg:sticky lg:top-24 space-y-6">
+          <div className="lg:col-span-6 lg:sticky lg:top-24 space-y-3.5">
             <div>
               <div className="flex items-center justify-between gap-3">
                 <p className="eyebrow text-amber-600 font-semibold tracking-widest">
@@ -484,90 +453,70 @@ export function ProductDetailPage() {
                   appearance="labeled"
                 />
               </div>
-              <h1 className="font-display text-3xl sm:text-4xl mt-1.5 font-normal tracking-tight text-foreground leading-tight">
+              <h1 className="font-display text-3xl sm:text-4xl mt-1 font-normal tracking-tight text-foreground leading-tight">
                 {product.name}
               </h1>
 
-              {/* Price & Rating */}
-              <div className="flex items-center gap-4 mt-3">
-                <div className="flex items-baseline gap-2">
-                  <span className="font-display text-2xl sm:text-3xl font-medium text-foreground">
-                    {formatINR(product.price)}
+              {/* Price */}
+              <div className="flex items-baseline gap-2 mt-2">
+                <span className="font-display text-2xl sm:text-3xl font-medium text-foreground">
+                  {formatINR(product.price)}
+                </span>
+                {product.compareAtPrice && (
+                  <span className="text-sm text-muted-foreground line-through">
+                    {formatINR(product.compareAtPrice)}
                   </span>
-                  {product.compareAtPrice && (
-                    <span className="text-sm text-muted-foreground line-through">
-                      {formatINR(product.compareAtPrice)}
-                    </span>
-                  )}
-                </div>
-                <span className="text-border">|</span>
-                <a
-                  href="#reviews"
-                  className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors"
-                >
-                  <div className="flex">
-                    {Array.from({ length: 5 }).map((_, i) => (
-                      <Star
-                        key={i}
-                        className={cn(
-                          "h-3.5 w-3.5",
-                          i < Math.round(product.rating)
-                            ? "fill-amber-500 text-amber-500"
-                            : "text-border",
-                        )}
-                      />
-                    ))}
-                  </div>
-                  <span className="font-medium text-foreground">({product.reviewCount})</span>
-                </a>
+                )}
               </div>
             </div>
 
-            {/* Color Selector */}
-            <div className="border-t border-border/80 pt-5">
-              <div className="flex items-center justify-between text-xs mb-2.5">
-                <span className="font-semibold uppercase tracking-wider text-foreground">
-                  Color
-                </span>
-                <span className="text-muted-foreground">{selectedColor}</span>
+            {/* Color Selector (hidden when only a single color is available) */}
+            {product.colors.length > 1 && (
+              <div className="border-t border-border/80 pt-3.5">
+                <div className="flex items-center justify-between text-xs mb-2">
+                  <span className="font-semibold uppercase tracking-wider text-foreground">
+                    Color
+                  </span>
+                  <span className="text-muted-foreground">{selectedColor}</span>
+                </div>
+                <div className="flex gap-2.5">
+                  {product.colors.map((c) => (
+                    <button
+                      key={c.name}
+                      type="button"
+                      onClick={() => {
+                        setSelectedColor(c.name);
+                        const firstAvailable = getFirstAvailableSize(product, c.name);
+                        setSelectedSize(firstAvailable ?? "");
+                      }}
+                      aria-label={`Select color ${c.name}`}
+                      className={cn(
+                        "h-9 w-9 rounded-full border grid place-items-center transition-all p-0.5",
+                        selectedColor === c.name
+                          ? "ring-2 ring-foreground ring-offset-2 scale-105 border-transparent"
+                          : "border-border hover:scale-105",
+                      )}
+                      style={{ backgroundColor: c.hex }}
+                    >
+                      {selectedColor === c.name && (
+                        <Check
+                          className={cn(
+                            "h-4 w-4",
+                            c.hex.toLowerCase() === "#ffffff" || c.hex.toLowerCase() === "#efe9df"
+                              ? "text-black"
+                              : "text-white",
+                          )}
+                        />
+                      )}
+                    </button>
+                  ))}
+                </div>
               </div>
-              <div className="flex gap-2.5">
-                {product.colors.map((c) => (
-                  <button
-                    key={c.name}
-                    type="button"
-                    onClick={() => {
-                      setSelectedColor(c.name);
-                      const firstAvailable = getFirstAvailableSize(product, c.name);
-                      setSelectedSize(firstAvailable ?? "");
-                    }}
-                    aria-label={`Select color ${c.name}`}
-                    className={cn(
-                      "h-9 w-9 rounded-full border grid place-items-center transition-all p-0.5",
-                      selectedColor === c.name
-                        ? "ring-2 ring-foreground ring-offset-2 scale-105 border-transparent"
-                        : "border-border hover:scale-105",
-                    )}
-                    style={{ backgroundColor: c.hex }}
-                  >
-                    {selectedColor === c.name && (
-                      <Check
-                        className={cn(
-                          "h-4 w-4",
-                          c.hex.toLowerCase() === "#ffffff" || c.hex.toLowerCase() === "#efe9df"
-                            ? "text-black"
-                            : "text-white",
-                        )}
-                      />
-                    )}
-                  </button>
-                ))}
-              </div>
-            </div>
+            )}
 
             {/* Size Selector with min 44px touch targets */}
-            <div className="border-t border-border/80 pt-5">
-              <div className="flex items-center justify-between text-xs mb-2.5">
+            <div className="border-t border-border/80 pt-3.5">
+              <div className="flex items-center justify-between text-xs mb-2">
                 <span className="font-semibold uppercase tracking-wider text-foreground">
                   Select Size
                 </span>
@@ -613,7 +562,7 @@ export function ProductDetailPage() {
             </div>
 
             {/* Quantity Selector & Stock Status */}
-            <div className="flex items-center justify-between border-t border-border/80 pt-5">
+            <div className="flex items-center justify-between border-t border-border/80 pt-3.5">
               <div className="flex items-center gap-2">
                 <span
                   className={cn(
@@ -671,7 +620,7 @@ export function ProductDetailPage() {
             </div>
 
             {/* Desktop Action Buttons: ADD TO CART, BUY NOW, FAVORITE */}
-            <div className="space-y-3 pt-2">
+            <div className="space-y-2.5 pt-1">
               <div className="flex gap-3">
                 <Button
                   type="button"
@@ -716,211 +665,13 @@ export function ProductDetailPage() {
                 Order on WhatsApp
               </Button>
             </div>
-
-            {/* Product Details */}
-            <section
-              aria-labelledby="product-details-heading"
-              className="border-t border-border/80 pt-5 space-y-2.5"
-            >
-              <h2
-                id="product-details-heading"
-                className="text-xs font-semibold uppercase tracking-wider text-foreground"
-              >
-                Product Details
-              </h2>
-              <p className="font-display text-base font-medium text-foreground">{product.name}</p>
-              {(product.description || product.shortDescription) && (
-                <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed whitespace-pre-line">
-                  {product.description || product.shortDescription}
-                </p>
-              )}
-            </section>
-
-            {/* Assurance Box & Guarantees */}
-            <div className="p-4 bg-[#FAF8F5] border border-border/80 rounded-sm space-y-3.5 text-xs">
-              <div className="flex items-start gap-2.5">
-                <Truck className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" strokeWidth={1.5} />
-                <div>
-                  <p className="font-semibold text-foreground">Free Pan-India Delivery</p>
-                  <p className="text-muted-foreground mt-0.5 leading-relaxed">
-                    Enjoy free shipping on every order, with no minimum purchase.
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-start gap-2.5">
-                <RotateCcw className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" strokeWidth={1.5} />
-                <div>
-                  <p className="font-semibold text-foreground">No Returns or Exchanges</p>
-                  <p className="text-muted-foreground mt-0.5 leading-relaxed">
-                    Please check your size carefully before placing your order.
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-start gap-2.5">
-                <ShieldCheck className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" strokeWidth={1.5} />
-                <div>
-                  <p className="font-semibold text-foreground">Quality You Can Trust</p>
-                  <p className="text-muted-foreground mt-0.5 leading-relaxed">
-                    Premium men's fashion selected for lasting style, comfort and everyday wear.
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            {/* Accordions for Materials, Shipping, Fit & Size */}
-            <div className="divide-y divide-border border-y border-border">
-              {[
-                {
-                  id: "materials",
-                  title: "Materials & Care Instructions",
-                  content: (
-                    <div className="space-y-2.5 text-xs text-muted-foreground leading-relaxed">
-                      <p>
-                        <strong className="text-foreground">Fabric Composition:</strong>{" "}
-                        {product.material && product.material !== "Premium Craft Fabric"
-                          ? product.material
-                          : "Premium Quality Cotton Fabric"}
-                      </p>
-                      <p>
-                        <strong className="text-foreground">Care Guidelines:</strong> Machine wash
-                        cold or gentle hand wash. Wash with similar colours. Do not bleach. Dry in
-                        shade. Iron at medium temperature.
-                      </p>
-                      <ul className="list-disc list-inside space-y-1 pt-1">
-                        <li>Soft and breathable cotton fabric</li>
-                        <li>Comfortable feel for everyday wear</li>
-                        <li>Quality fabric selected for lasting comfort and style</li>
-                      </ul>
-                    </div>
-                  ),
-                },
-                {
-                  id: "shipping",
-                  title: "Shipping & Delivery",
-                  content: (
-                    <div className="space-y-2 text-xs text-muted-foreground leading-relaxed">
-                      <p>
-                        Orders are processed and dispatched within 24–48 hours. Standard delivery
-                        takes approximately 5–7 business days, depending on your delivery location.
-                      </p>
-                      <p>Enjoy free shipping on every order, with no minimum purchase.</p>
-                    </div>
-                  ),
-                },
-                {
-                  id: "fit",
-                  title: "Fit & Size Guide",
-                  content: (
-                    <div className="space-y-2 text-xs text-muted-foreground leading-relaxed">
-                      <p>
-                        Check our size chart before placing your order to find the best fit. We
-                        recommend choosing your regular size for a comfortable fit.
-                      </p>
-                    </div>
-                  ),
-                },
-              ].map((section) => {
-                const isOpen = openAccordion === section.id;
-                return (
-                  <div key={section.id} id={`accordion-${section.id}`} className="py-3.5">
-                    <button
-                      type="button"
-                      onClick={() => setOpenAccordion(isOpen ? null : section.id)}
-                      className="flex w-full items-center justify-between text-xs font-semibold uppercase tracking-wider text-left text-foreground"
-                    >
-                      <span>{section.title}</span>
-                      <ChevronDown
-                        className={cn(
-                          "h-4 w-4 text-muted-foreground transition-transform duration-200",
-                          isOpen ? "rotate-180" : "",
-                        )}
-                      />
-                    </button>
-                    {isOpen && <div className="pt-3 pb-1">{section.content}</div>}
-                  </div>
-                );
-              })}
-            </div>
           </div>
         </div>
 
-        {/* Customer Reviews Section */}
-        <section id="reviews" className="mt-20 pt-12 border-t border-border">
-          <div className="max-w-4xl mx-auto">
-            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-6 mb-10">
-              <div>
-                <p className="eyebrow text-amber-600 font-semibold tracking-widest">
-                  Client Reflections
-                </p>
-                <h2 className="font-display text-2xl sm:text-3xl text-foreground mt-1 font-normal">
-                  Verified Reviews
-                </h2>
-              </div>
-              <div className="flex items-center gap-3">
-                <div className="flex items-center gap-1.5">
-                  <Star className="h-5 w-5 fill-amber-500 text-amber-500" />
-                  <span className="font-display text-2xl font-medium text-foreground">
-                    {product.rating}
-                  </span>
-                  <span className="text-xs text-muted-foreground">/ 5.0</span>
-                </div>
-                <span className="text-xs text-muted-foreground">
-                  ({product.reviewCount} customer reviews)
-                </span>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              {productReviews.length === 0 ? (
-                <p className="text-xs text-muted-foreground">
-                  No written reviews yet for this garment.
-                </p>
-              ) : (
-                productReviews.map((r) => (
-                  <div
-                    key={r.id}
-                    className="p-6 bg-[#FAF8F5] border border-border rounded-sm flex flex-col justify-between"
-                  >
-                    <div>
-                      <div className="flex items-center justify-between mb-2">
-                        <div className="flex">
-                          {Array.from({ length: 5 }).map((_, i) => (
-                            <Star
-                              key={i}
-                              className={cn(
-                                "h-3.5 w-3.5",
-                                i < r.rating ? "fill-amber-500 text-amber-500" : "text-border",
-                              )}
-                            />
-                          ))}
-                        </div>
-                        <span className="text-[11px] text-muted-foreground">{r.date}</span>
-                      </div>
-                      <h4 className="font-display text-sm font-medium text-foreground">
-                        {r.title}
-                      </h4>
-                      <p className="mt-2 text-xs text-muted-foreground leading-relaxed">{r.body}</p>
-                    </div>
-
-                    <div className="pt-4 mt-4 border-t border-border/60 flex items-center justify-between text-[11px]">
-                      <span className="font-medium text-foreground">
-                        {r.name} · {r.city}
-                      </span>
-                      {r.verified && (
-                        <span className="text-amber-600 font-medium">✓ Verified Buyer</span>
-                      )}
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        </section>
-
         {/* Related Products */}
         {relatedProducts.length > 0 && (
-          <section className="mt-20 pt-12 border-t border-border">
-            <div className="flex items-end justify-between mb-8">
+          <section className="mt-8 sm:mt-10 pt-6 sm:pt-8 border-t border-border">
+            <div className="flex items-end justify-between mb-5">
               <div>
                 <p className="eyebrow text-amber-600 font-semibold tracking-widest">
                   Wardrobe Complements

@@ -9,6 +9,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
+import { useHorizontalSwipe } from "@/hooks/use-horizontal-swipe";
 import { cn } from "@/lib/utils";
 
 export interface ProductImageLightboxProps {
@@ -63,6 +64,12 @@ export function ProductImageLightbox({
     setIsZoomed(false);
     setCurrentIndex((prev) => (prev < images.length - 1 ? prev + 1 : 0));
   }, [images.length]);
+
+  const { swipeHandlers, consumeDidSwipe } = useHorizontalSwipe({
+    enabled: images.length > 1 && !isZoomed,
+    onSwipeLeft: handleNext,
+    onSwipeRight: handlePrev,
+  });
 
   const toggleZoom = useCallback(() => {
     setIsZoomed((prev) => !prev);
@@ -190,8 +197,10 @@ export function ProductImageLightbox({
 
       {/* Main Image Stage */}
       <div
-        className="relative flex-1 flex items-center justify-center p-2 sm:p-6 overflow-hidden cursor-default"
+        {...swipeHandlers}
+        className="relative flex-1 flex items-center justify-center p-2 sm:p-6 overflow-hidden cursor-default touch-pan-y"
         onClick={(e) => {
+          if (consumeDidSwipe()) return;
           // If clicked the background area outside the image, close
           if (e.target === e.currentTarget) {
             onClose();
@@ -202,6 +211,7 @@ export function ProductImageLightbox({
         {images.length > 1 && (
           <button
             type="button"
+            onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation();
               handlePrev();
@@ -224,6 +234,7 @@ export function ProductImageLightbox({
           )}
           onClick={(e) => {
             e.stopPropagation();
+            if (consumeDidSwipe()) return;
             toggleZoom();
           }}
           title={isZoomed ? "Click to reset zoom" : "Click to zoom into garment details"}
@@ -241,6 +252,7 @@ export function ProductImageLightbox({
         {images.length > 1 && (
           <button
             type="button"
+            onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation();
               handleNext();

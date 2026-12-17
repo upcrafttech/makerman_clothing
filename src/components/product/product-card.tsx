@@ -14,11 +14,15 @@ export function ProductCard({
   priority = false,
   className,
   compact = false,
+  showCategory = true,
+  showColorCount = true,
 }: {
   product: Product;
   priority?: boolean | undefined;
   className?: string | undefined;
   compact?: boolean | undefined;
+  showCategory?: boolean | undefined;
+  showColorCount?: boolean | undefined;
 }) {
   const { toggleWishlist, isWishlisted, setQuickView } = useShop();
   const wished = isWishlisted(product.slug);
@@ -102,7 +106,7 @@ export function ProductCard({
       </div>
 
       <div className="flex min-w-0 flex-1 flex-col gap-1.5 pt-3">
-        <p className="eyebrow text-subtle">{product.categoryLabel}</p>
+        {showCategory ? <p className="eyebrow text-subtle">{product.categoryLabel}</p> : null}
         <h3 className="text-sm font-medium leading-snug">
           <Link to="/product/$id" params={{ id: product.id }} className="link-underline">
             {product.name}
@@ -133,7 +137,11 @@ export function ProductCard({
               aria-label={`Select color ${c.name}`}
             />
           ))}
-          <span className="ml-1 text-[0.6875rem] text-subtle">{product.colors.length} colours</span>
+          {showColorCount ? (
+            <span className="ml-1 text-[0.6875rem] text-subtle">
+              {product.colors.length} colours
+            </span>
+          ) : null}
         </div>
       </div>
     </article>

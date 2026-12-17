@@ -391,13 +391,12 @@ export function useOrders() {
 
 export function useCreateOrder() {
   const qc = useQueryClient();
-  const token = authStore.getToken();
 
   return useMutation({
     mutationFn: (body: object) =>
       apiFetch<ApiOrder>("/orders", {
         method: "POST",
-        token,
+        token: authStore.getToken(),
         body: JSON.stringify(body),
       }),
     onSuccess: () => {
@@ -495,13 +494,11 @@ export function useVerifyRazorpayPayment() {
 }
 
 export function useAbandonOrderPayment() {
-  const token = authStore.getToken();
-
   return useMutation({
     mutationFn: (orderId: string) =>
       apiFetch<ApiOrder>(`/orders/${orderId}/abandon-payment`, {
         method: "POST",
-        token,
+        token: authStore.getToken(),
       }),
   });
 }

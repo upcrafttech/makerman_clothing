@@ -16,6 +16,7 @@ import {
 import { useState, useEffect, useRef } from "react";
 import { toast } from "sonner";
 
+import { CustomerAuthCard } from "@/components/auth/customer-auth-card";
 import { MakermanLogo } from "@/components/layout/makerman-logo";
 import { Button } from "@/components/ui/button";
 import { formatINR, formatOrderId } from "@/lib/format";
@@ -66,7 +67,8 @@ export const Route = createFileRoute("/checkout")({
 });
 
 export function CheckoutPage() {
-  const { activeCartLines, subtotal, addresses, placeOrder, clearCart, saveAddress } = useShop();
+  const { activeCartLines, subtotal, addresses, placeOrder, clearCart, saveAddress, session } = useShop();
+  const isAuthenticated = Boolean(session && authStore.getToken());
   const { data: apiAddresses } = useCustomerAddresses();
   const createAddressMutation = useCreateCustomerAddress();
 
@@ -103,7 +105,7 @@ export function CheckoutPage() {
     pincode: "",
   });
 
-  // Pre-fill user details if logged in
+  // Pre-fill user details when logged in
   useEffect(() => {
     const user = authStore.get();
     if (user) {
@@ -113,7 +115,7 @@ export function CheckoutPage() {
         phone: prev.phone || (user.phone ? user.phone.replace(/\D/g, "").slice(-10) : ""),
       }));
     }
-  }, []);
+  }, [session]);
 
   const { data: deliveryConfig } = useDeliveryConfig();
   const activeLines = activeCartLines;
@@ -311,6 +313,11 @@ export function CheckoutPage() {
    * the quote is refreshed so the customer sees the new amount before paying.
    */
   const handlePlaceOrder = async () => {
+    if (!authStore.getToken()) {
+      toast.error("Please sign in to place your order");
+      return;
+    }
+
     setIsPlacing(true);
 
     if (!isOrderQuoteReady) {
@@ -709,7 +716,21 @@ export function CheckoutPage() {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
           {/* Main Form Column */}
           <div className="lg:col-span-7 space-y-6">
-            
+            {!isAuthenticated ? (
+              <div className="space-y-4">
+                <div className="flex items-center gap-2 rounded-sm border border-border/80 bg-[#FAF8F5] px-4 py-3 text-xs text-muted-foreground">
+                  <Lock className="h-4 w-4 shrink-0 text-amber-600" />
+                  <span>
+                    Please sign in or create an account to place your order. Your bag is saved.
+                  </span>
+                </div>
+                <CustomerAuthCard
+                  eyebrow="Checkout Sign In"
+                  subtitle="Sign in or register to enter your delivery address and complete payment."
+                />
+              </div>
+            ) : (
+              <>
             {/* Step 2: Details & Address */}
             <div className={cn("border p-6 rounded-sm transition-all", step === 2 ? "border-foreground bg-background shadow-xs" : "border-border bg-[#FAF8F5]/60")}>
               <div className="flex items-center justify-between mb-4">
@@ -1018,6 +1039,8 @@ export function CheckoutPage() {
                 </div>
               )}
             </div>
+              </>
+            )}
           </div>
 
           {/* Right: Order Summary Sticky Card */}

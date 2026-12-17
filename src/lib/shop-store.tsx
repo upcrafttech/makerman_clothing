@@ -9,18 +9,29 @@ import {
   type ReactNode,
 } from "react";
 import { toast } from "sonner";
-import { useNavigate } from "@tanstack/react-router";
 
 import { defaultAddresses, seedOrders, BRAND } from "@/data/content";
 import { productService } from "@/services";
 import { authStore } from "@/lib/auth-store";
 import { apiFetch, BUSINESS_ID } from "@/lib/api-client";
-import { getRegisteredProduct, adaptCustomerAddress } from "@/lib/adapters";
+import { adaptProduct, getRegisteredProduct, registerProducts, adaptCustomerAddress } from "@/lib/adapters";
 import { findMatchingApiCartItem, mapApiCartItemsToCartLines } from "@/lib/cart-sync";
+import {
+  buildCartMergeActions,
+  mergeCartWithSavedLines,
+  selectMissingWishlistProductIds,
+} from "@/lib/guest-sync";
 import { getVariantStock, getVariantById, getStockByVariantId } from "@/lib/product-stock";
 import { useProducts } from "@/hooks/use-api";
 import type { Address, CartLine, Order, Product } from "@/types";
-import type { ApiCart, ApiWishlist, ApiCustomerAddress, ApiStoreProfile } from "@/types/api";
+import type {
+  ApiCart,
+  ApiPagedProducts,
+  ApiProduct,
+  ApiWishlist,
+  ApiCustomerAddress,
+  ApiStoreProfile,
+} from "@/types/api";
 
 export interface StoreInfo {
   name: string;
@@ -68,6 +79,7 @@ type PersistShape = {
   addresses: Address[];
   orders: Order[];
   session: Session;
+  cartOwnerId?: string | null;
 };
 
 const initial: PersistShape = {
@@ -78,6 +90,7 @@ const initial: PersistShape = {
   addresses: [],
   orders: [],
   session: null,
+  cartOwnerId: null,
 };
 
 type ShopContextValue = {
@@ -126,8 +139,8 @@ type ShopContextValue = {
 const ShopContext = createContext<ShopContextValue | null>(null);
 
 export function ShopProvider({ children }: { children: ReactNode }) {
-  const navigate = useNavigate();
   const [state, setState] = useState<PersistShape>(initial);
+  const stateRef = useRef<PersistShape>(initial);
   const [hydrated, setHydrated] = useState(false);
   const [cartOpen, setCartOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -212,101 +225,224 @@ export function ShopProvider({ children }: { children: ReactNode }) {
   const apiCartMap = useRef<Map<string, string>>(new Map()); // lineId -> backend cartItem.id
   const apiWishlistMap = useRef<Map<string, string>>(new Map()); // slug / productId -> backend wishlistItem.id
 
-  const patch = useCallback((fn: (prev: PersistShape) => PersistShape) => setState(fn), []);
+  const patch = useCallback((fn: (prev: PersistShape) => PersistShape) => {
+    setState((prev) => {
+      const next = fn(prev);
+      stateRef.current = next;
+      return next;
+    });
+  }, []);
 
-  const syncFromBackend = useCallback(async () => {
-    const token = authStore.getToken();
-    if (!token) return;
+  /** Resolves a product by UUID or slug from the in-memory registry or fallback catalog. */
+  const resolveKnownProduct = useCallback(
+    (productIdOrSlug: string): Product | undefined =>
+      productCatalog?.content.find(
+        (catalogProduct) =>
+          catalogProduct.id === productIdOrSlug || catalogProduct.slug === productIdOrSlug,
+      ) ??
+      getRegisteredProduct(productIdOrSlug) ??
+      productService.bySlug(productIdOrSlug),
+    [productCatalog],
+  );
 
-    // 1. Sync Cart from Backend
-    try {
-      const apiCart = await apiFetch<ApiCart>("/cart", { token });
-      if (apiCart && Array.isArray(apiCart.items)) {
-        const { cartLines, itemIdByLineId } = mapApiCartItemsToCartLines(
-          apiCart.items,
-          (productId) => getRegisteredProduct(productId) ?? productService.bySlug(productId),
-        );
-        apiCartMap.current = itemIdByLineId;
+  const syncFromBackend = useCallback(
+    async (options?: { mergeGuest?: boolean }) => {
+      const token = authStore.getToken();
+      if (!token) return;
 
-        patch((prev) => ({
-          ...prev,
-          cart: cartLines,
-        }));
-      }
-    } catch (e: any) {
-      const isAuthErr =
-        e?.message?.includes("403") ||
-        e?.message?.includes("401") ||
-        e?.message?.toLowerCase().includes("forbidden") ||
-        e?.message?.toLowerCase().includes("unauthorized");
-      if (isAuthErr) {
-        authStore.clear();
-        patch((prev) => ({ ...prev, session: null }));
-        return;
-      }
-      console.warn("Backend cart fetch failed:", e);
-    }
+      const authUser = authStore.get();
+      const guestSnapshot = stateRef.current;
+      const shouldMergeGuest = Boolean(options?.mergeGuest);
+      const isSameOwner = Boolean(
+        authUser?.userId &&
+          guestSnapshot.cartOwnerId &&
+          guestSnapshot.cartOwnerId === authUser.userId,
+      );
 
-    // 2. Sync Wishlist from Backend
-    try {
-      const apiWl = await apiFetch<ApiWishlist>("/wishlist", { token });
-      if (apiWl && Array.isArray(apiWl.items)) {
-        const slugs: string[] = [];
-        for (const item of apiWl.items) {
-          const product =
-            getRegisteredProduct(item.productId) ?? productService.bySlug(item.productId);
-          const slug = product?.slug ?? item.productId;
-          slugs.push(slug);
-          apiWishlistMap.current.set(slug, item.id);
-          apiWishlistMap.current.set(item.productId, item.id);
+      // 1. Sync (and optionally merge) Cart from Backend
+      try {
+        let apiCart = await apiFetch<ApiCart>("/cart", { token });
+
+        if (shouldMergeGuest && guestSnapshot.cart.length > 0) {
+          // Ensure guest product metadata is loaded if user signed in before catalog finished fetching
+          const missingProductIds = guestSnapshot.cart
+            .filter((line) => !line.savedForLater && !resolveKnownProduct(line.productId))
+            .map((line) => line.productId);
+          if (missingProductIds.length > 0) {
+            const fetched = await Promise.allSettled(
+              Array.from(new Set(missingProductIds)).map((id) =>
+                apiFetch<ApiProduct>(`/products/${id}`),
+              ),
+            );
+            const adaptedList = fetched
+              .filter(
+                (result): result is PromiseFulfilledResult<ApiProduct> =>
+                  result.status === "fulfilled" && Boolean(result.value?.id),
+              )
+              .map((result) => adaptProduct(result.value));
+            if (adaptedList.length > 0) {
+              registerProducts(adaptedList);
+            }
+          }
+
+          const mergeActions = buildCartMergeActions({
+            guestCart: guestSnapshot.cart,
+            apiCartItems: apiCart?.items ?? [],
+            isSameOwner,
+            resolveProduct: (id) => getRegisteredProduct(id) ?? resolveKnownProduct(id),
+          });
+
+          if (mergeActions.length > 0) {
+            await Promise.allSettled(
+              mergeActions.map((action) =>
+                action.type === "update"
+                  ? apiFetch<ApiCart>(`/cart/items/${action.itemId}`, {
+                      method: "PUT",
+                      token,
+                      body: JSON.stringify({ quantity: action.quantity }),
+                    })
+                  : apiFetch<ApiCart>("/cart/items", {
+                      method: "POST",
+                      token,
+                      body: JSON.stringify({
+                        productId: action.productId,
+                        variantUuid: action.variantUuid,
+                        quantity: action.quantity,
+                        price: action.price,
+                      }),
+                    }),
+              ),
+            );
+            apiCart = await apiFetch<ApiCart>("/cart", { token });
+          }
         }
 
-        patch((prev) => ({
-          ...prev,
-          wishlist: slugs,
-        }));
-      }
-    } catch (e: any) {
-      const isAuthErr =
-        e?.message?.includes("403") ||
-        e?.message?.includes("401") ||
-        e?.message?.toLowerCase().includes("forbidden") ||
-        e?.message?.toLowerCase().includes("unauthorized");
-      if (isAuthErr) {
-        authStore.clear();
-        patch((prev) => ({ ...prev, session: null }));
-        return;
-      }
-      console.warn("Backend wishlist fetch failed:", e);
-    }
+        if (apiCart && Array.isArray(apiCart.items)) {
+          const { cartLines, itemIdByLineId } = mapApiCartItemsToCartLines(
+            apiCart.items,
+            (productId) => getRegisteredProduct(productId) ?? resolveKnownProduct(productId),
+          );
+          apiCartMap.current = itemIdByLineId;
 
-    // 3. Sync Customer Addresses from Backend
-    try {
-      const apiAddrs = await apiFetch<{
-        success: boolean;
-        message?: string;
-        data: ApiCustomerAddress[];
-      }>("/customer/addresses/all", { token });
-      if (apiAddrs?.data && Array.isArray(apiAddrs.data)) {
-        patch((prev) => ({
-          ...prev,
-          addresses: apiAddrs.data.map(adaptCustomerAddress),
-        }));
+          patch((prev) => ({
+            ...prev,
+            cart: mergeCartWithSavedLines(cartLines, prev.cart),
+            cartOwnerId: authUser?.userId ?? prev.cartOwnerId ?? null,
+          }));
+        }
+      } catch (e: any) {
+        const isAuthErr =
+          e?.message?.includes("403") ||
+          e?.message?.includes("401") ||
+          e?.message?.toLowerCase().includes("forbidden") ||
+          e?.message?.toLowerCase().includes("unauthorized");
+        if (isAuthErr) {
+          authStore.clear();
+          patch((prev) => ({ ...prev, session: null }));
+          return;
+        }
+        console.warn("Backend cart fetch failed:", e);
       }
-    } catch (e: any) {
-      const isAuthErr =
-        e?.message?.includes("403") ||
-        e?.message?.includes("401") ||
-        e?.message?.toLowerCase().includes("forbidden") ||
-        e?.message?.toLowerCase().includes("unauthorized");
-      if (isAuthErr) {
-        authStore.clear();
-        patch((prev) => ({ ...prev, session: null }));
-        return;
+
+      // 2. Sync (and optionally merge) Wishlist from Backend
+      try {
+        let apiWl = await apiFetch<ApiWishlist>("/wishlist", { token });
+
+        if (shouldMergeGuest && guestSnapshot.wishlist.length > 0) {
+          const hasUnresolvedSlug = guestSnapshot.wishlist.some(
+            (slugOrId) => !(getRegisteredProduct(slugOrId) ?? resolveKnownProduct(slugOrId)),
+          );
+          if (hasUnresolvedSlug) {
+            try {
+              const catalogRes = await apiFetch<ApiPagedProducts>(
+                "/products?page=0&size=100&status=ACTIVE",
+              );
+              const adapted = (catalogRes.content ?? []).map(adaptProduct);
+              registerProducts(adapted);
+            } catch {
+              /* ignore catalog fallback error during merge */
+            }
+          }
+
+          const missingWishlistIds = selectMissingWishlistProductIds(
+            guestSnapshot.wishlist,
+            apiWl?.items ?? [],
+            (slugOrId) => getRegisteredProduct(slugOrId) ?? resolveKnownProduct(slugOrId),
+          );
+
+          if (missingWishlistIds.length > 0) {
+            await Promise.allSettled(
+              missingWishlistIds.map((productId) =>
+                apiFetch<ApiWishlist>("/wishlist/items", {
+                  method: "POST",
+                  token,
+                  body: JSON.stringify({ productId }),
+                }),
+              ),
+            );
+            apiWl = await apiFetch<ApiWishlist>("/wishlist", { token });
+          }
+        }
+
+        if (apiWl && Array.isArray(apiWl.items)) {
+          apiWishlistMap.current.clear();
+          const slugs: string[] = [];
+          for (const item of apiWl.items) {
+            const product = getRegisteredProduct(item.productId) ?? resolveKnownProduct(item.productId);
+            const slug = product?.slug ?? item.productId;
+            slugs.push(slug);
+            apiWishlistMap.current.set(slug, item.id);
+            apiWishlistMap.current.set(item.productId, item.id);
+          }
+
+          patch((prev) => ({
+            ...prev,
+            wishlist: slugs,
+          }));
+        }
+      } catch (e: any) {
+        const isAuthErr =
+          e?.message?.includes("403") ||
+          e?.message?.includes("401") ||
+          e?.message?.toLowerCase().includes("forbidden") ||
+          e?.message?.toLowerCase().includes("unauthorized");
+        if (isAuthErr) {
+          authStore.clear();
+          patch((prev) => ({ ...prev, session: null }));
+          return;
+        }
+        console.warn("Backend wishlist fetch failed:", e);
       }
-      console.warn("Backend addresses fetch failed:", e);
-    }
-  }, [patch]);
+
+      // 3. Sync Customer Addresses from Backend
+      try {
+        const apiAddrs = await apiFetch<{
+          success: boolean;
+          message?: string;
+          data: ApiCustomerAddress[];
+        }>("/customer/addresses/all", { token });
+        if (apiAddrs?.data && Array.isArray(apiAddrs.data)) {
+          patch((prev) => ({
+            ...prev,
+            addresses: apiAddrs.data.map(adaptCustomerAddress),
+          }));
+        }
+      } catch (e: any) {
+        const isAuthErr =
+          e?.message?.includes("403") ||
+          e?.message?.includes("401") ||
+          e?.message?.toLowerCase().includes("forbidden") ||
+          e?.message?.toLowerCase().includes("unauthorized");
+        if (isAuthErr) {
+          authStore.clear();
+          patch((prev) => ({ ...prev, session: null }));
+          return;
+        }
+        console.warn("Backend addresses fetch failed:", e);
+      }
+    },
+    [patch, resolveKnownProduct],
+  );
 
   useEffect(() => {
     try {
@@ -337,11 +473,12 @@ export function ShopProvider({ children }: { children: ReactNode }) {
           lastName: parts.slice(1).join(" ") || "Client",
         };
       } else {
-        parsed.cart = [];
-        parsed.wishlist = [];
+        // Keep guest cart and wishlist intact across reloads and token expirations
         parsed.session = null;
       }
-      setState({ ...initial, ...parsed });
+      const nextState = { ...initial, ...parsed };
+      stateRef.current = nextState;
+      setState(nextState);
     } catch {
       /* ignore corrupt storage */
     }
@@ -357,23 +494,16 @@ export function ShopProvider({ children }: { children: ReactNode }) {
     }
   }, [state, hydrated]);
 
-  // Sync with backend on initial hydration if authenticated
+  // Sync with backend on initial hydration if authenticated (never re-post server-owned items)
   useEffect(() => {
     if (hydrated && authStore.getToken()) {
-      syncFromBackend();
+      void syncFromBackend({ mergeGuest: false });
     }
   }, [hydrated, syncFromBackend]);
 
   const addToCart = useCallback<ShopContextValue["addToCart"]>(
     (productId, variantId, quantity = 1) => {
-      const token = authStore.getToken();
-      if (!token) {
-        toast.info("Please sign in to add items to your shopping bag");
-        navigate({ to: "/account" });
-        return;
-      }
-
-      const product = getRegisteredProduct(productId);
+      const product = getRegisteredProduct(productId) ?? productService.bySlug(productId);
       if (!product) return;
 
       const availableStock = getStockByVariantId(product, variantId);
@@ -381,17 +511,29 @@ export function ShopProvider({ children }: { children: ReactNode }) {
         return;
       }
 
-      const lineId = `${productId}|${variantId}`;
+      const lineId = `${product.id}|${variantId}`;
       const variant = getVariantById(product, variantId);
       const displaySize = variant?.sizeLabel ?? "";
       const displayColor = variant?.colorName ?? "";
 
-      // 1. Optimistic Local State Update
+      // 1. Optimistic Local State Update (works for both guests and signed-in users)
       patch((prev) => {
         const existing = prev.cart.find((l) => l.id === lineId && !l.savedForLater);
         const cart = existing
-          ? prev.cart.map((l) => (l.id === lineId ? { ...l, quantity: l.quantity + quantity } : l))
-          : [...prev.cart, { id: lineId, productId, variantId, quantity }];
+          ? prev.cart.map((l) =>
+              l.id === lineId && !l.savedForLater ? { ...l, quantity: l.quantity + quantity } : l,
+            )
+          : [
+              ...prev.cart,
+              {
+                id: lineId,
+                productId: product.id,
+                variantId,
+                quantity,
+                ...(displaySize ? { sizeLabel: displaySize } : {}),
+                ...(displayColor ? { colorName: displayColor } : {}),
+              },
+            ];
         return { ...prev, cart };
       });
 
@@ -400,30 +542,33 @@ export function ShopProvider({ children }: { children: ReactNode }) {
       });
       setCartOpen(true);
 
-      // 2. Async Backend Sync
-      apiFetch<ApiCart>("/cart/items", {
-        method: "POST",
-        token,
-        body: JSON.stringify({
-          productId: product.id,
-          variantUuid: variantId || null,
-          quantity,
-          price: product.price,
-        }),
-      })
-        .then((res) => {
-          if (res?.items) {
-            const added = findMatchingApiCartItem(res.items, product.id, variantId);
-            if (added) {
-              apiCartMap.current.set(lineId, added.id);
-            }
-          }
+      // 2. Async Backend Sync when authenticated
+      const token = authStore.getToken();
+      if (token) {
+        apiFetch<ApiCart>("/cart/items", {
+          method: "POST",
+          token,
+          body: JSON.stringify({
+            productId: product.id,
+            variantUuid: variantId || null,
+            quantity,
+            price: product.price,
+          }),
         })
-        .catch((e) => {
-          console.warn("Async cart add API warning:", e);
-        });
+          .then((res) => {
+            if (res?.items) {
+              const added = findMatchingApiCartItem(res.items, product.id, variantId);
+              if (added) {
+                apiCartMap.current.set(lineId, added.id);
+              }
+            }
+          })
+          .catch((e) => {
+            console.warn("Async cart add API warning:", e);
+          });
+      }
     },
-    [patch, navigate],
+    [patch],
   );
 
   const updateQuantity = useCallback<ShopContextValue["updateQuantity"]>(
@@ -524,70 +669,62 @@ export function ShopProvider({ children }: { children: ReactNode }) {
 
   const toggleWishlist = useCallback<ShopContextValue["toggleWishlist"]>(
     (slug) => {
-      const token = authStore.getToken();
-      if (!token) {
-        toast.info("Please sign in to save items to your favorites");
-        navigate({ to: "/account" });
-        return;
-      }
-
       const product = getRegisteredProduct(slug) ?? productService.bySlug(slug);
+      const has = stateRef.current.wishlist.includes(slug);
+      const nextWishlist = has
+        ? stateRef.current.wishlist.filter((s) => s !== slug)
+        : [slug, ...stateRef.current.wishlist];
 
-      patch((prev) => {
-        const has = prev.wishlist.includes(slug);
-        toast(has ? "Removed from favorites" : "Added to favorites");
+      stateRef.current = { ...stateRef.current, wishlist: nextWishlist };
+      patch((prev) => ({
+        ...prev,
+        wishlist: prev.wishlist.includes(slug)
+          ? prev.wishlist.filter((s) => s !== slug)
+          : [slug, ...prev.wishlist],
+      }));
+      toast(has ? "Removed from favorites" : "Added to favorites");
 
-        if (has) {
-          const backendId =
-            apiWishlistMap.current.get(slug) ||
-            (product ? apiWishlistMap.current.get(product.id) : undefined);
-          if (backendId) {
-            apiFetch<void>(`/wishlist/items/${backendId}`, {
-              method: "DELETE",
-              token,
-            })
-              .then(() => {
-                apiWishlistMap.current.delete(slug);
-                if (product) apiWishlistMap.current.delete(product.id);
-              })
-              .catch((e) => console.warn("Wishlist remove API warning:", e));
-          }
-        } else if (product) {
-          apiFetch<ApiWishlist>("/wishlist/items", {
-            method: "POST",
+      const token = authStore.getToken();
+      if (!token) return;
+
+      if (has) {
+        const backendId =
+          apiWishlistMap.current.get(slug) ||
+          (product ? apiWishlistMap.current.get(product.id) : undefined);
+        if (backendId) {
+          apiFetch<void>(`/wishlist/items/${backendId}`, {
+            method: "DELETE",
             token,
-            body: JSON.stringify({ productId: product.id }),
           })
-            .then((res) => {
-              if (res?.items) {
-                const added = res.items.find((i) => i.productId === product.id);
-                if (added) {
-                  apiWishlistMap.current.set(slug, added.id);
-                  apiWishlistMap.current.set(product.id, added.id);
-                }
-              }
+            .then(() => {
+              apiWishlistMap.current.delete(slug);
+              if (product) apiWishlistMap.current.delete(product.id);
             })
-            .catch((e) => console.warn("Wishlist add API warning:", e));
+            .catch((e) => console.warn("Wishlist remove API warning:", e));
         }
-
-        return {
-          ...prev,
-          wishlist: has ? prev.wishlist.filter((s) => s !== slug) : [slug, ...prev.wishlist],
-        };
-      });
+      } else if (product) {
+        apiFetch<ApiWishlist>("/wishlist/items", {
+          method: "POST",
+          token,
+          body: JSON.stringify({ productId: product.id }),
+        })
+          .then((res) => {
+            if (res?.items) {
+              const added = res.items.find((i) => i.productId === product.id);
+              if (added) {
+                apiWishlistMap.current.set(slug, added.id);
+                apiWishlistMap.current.set(product.id, added.id);
+              }
+            }
+          })
+          .catch((e) => console.warn("Wishlist add API warning:", e));
+      }
     },
-    [patch, navigate],
+    [patch],
   );
 
   const moveWishlistToCart = useCallback<ShopContextValue["moveWishlistToCart"]>(
     (slug) => {
-      const token = authStore.getToken();
-      if (!token) {
-        toast.info("Please sign in to add items to your shopping bag");
-        navigate({ to: "/account" });
-        return;
-      }
-
       const product = getRegisteredProduct(slug) ?? productService.bySlug(slug);
       if (!product) return;
       const firstAvailableVariant =
@@ -595,7 +732,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
       addToCart(product.id, firstAvailableVariant?.id ?? "", 1);
       toggleWishlist(slug);
     },
-    [addToCart, toggleWishlist, navigate],
+    [addToCart, toggleWishlist],
   );
 
   const toggleCompare = useCallback<ShopContextValue["toggleCompare"]>(
@@ -730,7 +867,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
         ...prev,
         session: { email, firstName: parts[0] || name, lastName: parts.slice(1).join(" ") || "" },
       }));
-      syncFromBackend();
+      void syncFromBackend({ mergeGuest: true });
     },
     [patch, syncFromBackend],
   );
@@ -739,7 +876,14 @@ export function ShopProvider({ children }: { children: ReactNode }) {
     authStore.clear();
     apiCartMap.current.clear();
     apiWishlistMap.current.clear();
-    patch((prev) => ({ ...prev, session: null, cart: [], wishlist: [], addresses: [] }));
+    patch((prev) => ({
+      ...prev,
+      session: null,
+      cart: [],
+      wishlist: [],
+      addresses: [],
+      cartOwnerId: null,
+    }));
   }, [patch]);
 
   const value = useMemo<ShopContextValue>(() => {
